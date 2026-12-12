@@ -1,6 +1,7 @@
 package com.props.photo_raccord.utils
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -15,9 +16,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import androidx.core.graphics.createBitmap
-import androidx.core.content.edit
-import com.props.photo_raccord.PhotoEntity
 
 /**
  * Décode une image en tentant d'abord sa pleine résolution d'origine — que ce soit une
@@ -67,7 +65,7 @@ fun decodeFullResolutionSafely(path: String): Bitmap {
 private fun applyExifRotation(bitmap: Bitmap, path: String): Bitmap {
     val rotation = try {
         ExifInterface(path).rotationDegrees
-    } catch (_: Exception) {
+    } catch (e: Exception) {
         0
     }
     if (rotation == 0) return bitmap
@@ -86,7 +84,11 @@ fun createBanneredBitmap(
     sequence: String
 ): Bitmap {
     val bannerHeight = (source.height * 0.08f).toInt().coerceAtLeast(1)
-    val result = createBitmap(source.width, source.height + bannerHeight)
+    val result = Bitmap.createBitmap(
+        source.width,
+        source.height + bannerHeight,
+        Bitmap.Config.ARGB_8888
+    )
     val canvas = Canvas(result)
     canvas.drawBitmap(source, 0f, 0f, null)
     drawInfoBanner(
@@ -204,8 +206,11 @@ fun importAndProcessPhoto(
     val prefs = context.getSharedPreferences("photo_raccord_prefs", Context.MODE_PRIVATE)
     val customTreeUriString = prefs.getString("storage_tree_uri", null)
     val importDate = Date()
-    val date = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(importDate)
-    val safeProjet = projet.ifBlank { "Projet" }
+    // Locale.ROOT : voir le commentaire équivalent dans CameraUtils.kt (takeAndProcessPhoto).
+    val date = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT).format(importDate)
+    // sanitizeForDirectoryName : voir le commentaire équivalent dans CameraUtils.kt
+    // (takeAndProcessPhoto) — safeProjet sert de nom de dossier physique plus bas.
+    val safeProjet = sanitizeForDirectoryName(projet)
 
     // Le dossier personnalisé peut être configuré (storage_tree_uri) sans être réellement
     // utilisable : autorisation SAF perdue OU dossier supprimé/déplacé/indisponible (voir
@@ -217,15 +222,23 @@ fun importAndProcessPhoto(
 
     if (storageStatus == StorageStatus.PermissionLost || storageStatus == StorageStatus.FolderMissing) {
         Log.w("FileUtils", "Dossier configuré inutilisable ($storageStatus), retour au stockage par défaut")
-        prefs.edit { remove("storage_tree_uri") }
+        try {
+            context.contentResolver.releasePersistableUriPermission(
+                customTreeUriString!!.toUri(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (e: Exception) {
+            Log.w("FileUtils", "Impossible de libérer l'autorisation", e)
+        }
+        prefs.edit().remove("storage_tree_uri").apply()
     }
 
     // Decode from a local temporary copy rather than directly from the
     // document-provider stream. This fixes imports from providers for which
     // BitmapFactory cannot reliably decode the selected URI.
     val bitmap = decodeSelectedImage(context, sourceUri)
-    val finalBitmap = createBanneredBitmap(bitmap, safeProjet, date, decor, sequence)
-    var finalUri: Uri?
+    val finalBitmap = createBanneredBitmap(bitmap, projet, date, decor, sequence)
+    var finalUri: Uri? = null
 
     try {
         if (useCustomTree) {
@@ -233,7 +246,7 @@ fun importAndProcessPhoto(
                 ?: throw IllegalArgumentException("Dossier de stockage inaccessible")
             var projectDir = rootDir.findFile(safeProjet)
             if (projectDir == null) projectDir = rootDir.createDirectory(safeProjet)
-            val fileName = buildUniquePhotoFileName(safeProjet, decor, sequence, importDate) { candidate ->
+            val fileName = buildUniquePhotoFileName(projet, decor, sequence, importDate) { candidate ->
                 projectDir?.findFile(candidate) != null
             }
             finalUri = projectDir?.createFile("image/jpeg", fileName)?.uri
@@ -246,7 +259,7 @@ fun importAndProcessPhoto(
             if (!projectDir.exists() && !projectDir.mkdirs()) {
                 throw IllegalArgumentException("Impossible de créer le dossier du projet")
             }
-            val fileName = buildUniquePhotoFileName(safeProjet, decor, sequence, importDate) { candidate ->
+            val fileName = buildUniquePhotoFileName(projet, decor, sequence, importDate) { candidate ->
                 File(projectDir, candidate).exists()
             }
             val outputFile = File(projectDir, fileName)
@@ -264,12 +277,12 @@ fun importAndProcessPhoto(
         ?: throw IllegalArgumentException("Impossible de créer la photo importée")
 
     // Écriture des métadonnées EXIF (application, projet, décor, séquence) — best effort.
-    writePhotoExif(context, savedUri, safeProjet, sequence, decor)
+    writePhotoExif(context, savedUri, projet, sequence, decor)
 
     return savedUri.toString() to date
 }
 
-fun deletePhotoFile(context: Context, photo: PhotoEntity) {
+fun deletePhotoFile(context: Context, photo: com.props.photo_raccord.PhotoEntity) {
     try {
         val uri = photo.uri.toUri()
         when (uri.scheme) {

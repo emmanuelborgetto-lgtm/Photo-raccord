@@ -10,6 +10,27 @@ import java.util.Date
 import java.util.Locale
 
 /**
+ * Nettoie un nom de projet pour qu'il soit utilisable sans risque comme nom de **dossier**
+ * physique (`safeProjet`, utilisé par le stockage privé par défaut, le SAF et MediaStore).
+ *
+ * Volontairement différente de [sanitizeForFileName] : celle-ci préserve la casse et les
+ * espaces — le nom de projet reste affiché tel quel dans l'application, mieux vaut que le
+ * dossier sur le disque y ressemble. Elle retire uniquement ce qui est réellement dangereux
+ * ou invalide pour un nom de dossier : séparateurs de chemin (qui créeraient une arborescence
+ * de sous-dossiers imprévue), séquences de type ".."/"." isolées (remontée de répertoire),
+ * caractères de contrôle, et caractères interdits sur les systèmes de fichiers courants
+ * (Android comme exFAT/Windows).
+ */
+fun sanitizeForDirectoryName(input: String): String {
+    val cleaned = input
+        .replace(Regex("[/\\\\]"), "-")
+        .replace(Regex("[:*?\"<>|\\p{Cntrl}]"), "")
+        .trim()
+        .trim('.')
+    return cleaned.take(80).ifBlank { "Projet" }
+}
+
+/**
  * Génère un nom de fichier lisible et unique pour une photo, au format :
  *   date-courte_projet_decor_seqXXX.jpg
  * ex : 250911-1437_mon-projet_salon-principal_seq12a.jpg

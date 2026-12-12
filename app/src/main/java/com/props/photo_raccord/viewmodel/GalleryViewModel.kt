@@ -69,8 +69,9 @@ class GalleryViewModel(private val photoDao: PhotoDao) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // ThreadLocal formatter to avoid reallocating SimpleDateFormat on each recomputation
-    private val dateFormatThreadLocal = ThreadLocal.withInitial { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
+    // ThreadLocal formatter to avoid reallocating SimpleDateFormat on each recomputation.
+    // Locale.ROOT : voir le commentaire équivalent dans CameraUtils.kt (takeAndProcessPhoto).
+    private val dateFormatThreadLocal = ThreadLocal.withInitial { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT) }
 
     /**
      * Core pipeline:

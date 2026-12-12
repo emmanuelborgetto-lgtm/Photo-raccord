@@ -48,6 +48,11 @@ interface PhotoDao {
     """)
     fun getDistinctProjets(): Flow<List<String>>
 
+    /** Vérification légère (pas de chargement de liste) utilisée au démarrage de l'application
+     * pour confirmer que le dernier projet ouvert existe toujours avant d'y rouvrir une session. */
+    @Query("SELECT EXISTS(SELECT 1 FROM projets WHERE nom = :nom)")
+    suspend fun projetExiste(nom: String): Boolean
+
     @Query("SELECT DISTINCT decor FROM photos WHERE projet = :projet AND decor != '' ORDER BY decor ASC")
     fun getDistinctDecorsParProjet(projet: String): Flow<List<String>>
 

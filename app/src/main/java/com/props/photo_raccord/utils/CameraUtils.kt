@@ -2,6 +2,7 @@ package com.props.photo_raccord.utils
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -23,7 +24,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
-import androidx.core.content.edit
 
 private const val PREFS_NAME = "photo_raccord_prefs"
 private const val PREF_STORAGE_TREE_URI = "storage_tree_uri"
@@ -105,9 +105,17 @@ fun takeAndProcessPhoto(
     val showInGallery = prefs.getBoolean(PREF_SHOW_IN_GALLERY, false)
     val customTreeUriString = prefs.getString(PREF_STORAGE_TREE_URI, null)
     val captureDate = Date()
-    val currentDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(captureDate)
+    // Locale.ROOT plutôt que Locale.getDefault() : ce format est technique (ordre jour/mois/
+    // année déjà fixe), pas besoin de suivre la région de l'appareil — et surtout, certaines
+    // régions utilisent des chiffres non-latins qui casseraient le tri par date dans
+    // PhotoDao.getDistinctProjets() (basé sur un découpage de la chaîne stockée).
+    val currentDate = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ROOT).format(captureDate)
     val mainExecutor = ContextCompat.getMainExecutor(context)
-    val safeProjet = projet.ifBlank { "Projet" }
+    // sanitizeForDirectoryName retire ce qui est dangereux pour un nom de dossier (séparateurs
+    // de chemin, remontée de répertoire "..", caractères interdits) tout en préservant la
+    // casse/les espaces — safeProjet sert de nom de dossier physique à 3 endroits plus bas
+    // (stockage privé, SAF, MediaStore), il ne doit jamais provenir tel quel de la saisie libre.
+    val safeProjet = sanitizeForDirectoryName(projet)
     val resolver = context.contentResolver
     val tempFile = File(context.cacheDir, "temp_capture_${System.currentTimeMillis()}.jpg")
     val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
@@ -125,7 +133,7 @@ fun takeAndProcessPhoto(
                     // (OutOfMemoryError), on réduit progressivement plutôt que de planter.
                     val bitmap = decodeFullResolutionSafely(tempFile.absolutePath)
 
-                    val finalBitmap = createBanneredBitmap(bitmap, safeProjet, currentDate, decor, sequence)
+                    val finalBitmap = createBanneredBitmap(bitmap, projet, currentDate, decor, sequence)
                     var finalUri: Uri? = null
                     var pending = false
 
@@ -139,7 +147,15 @@ fun takeAndProcessPhoto(
 
                     if (storageStatus == StorageStatus.PermissionLost || storageStatus == StorageStatus.FolderMissing) {
                         Log.w("CameraUtils", "Dossier configuré inutilisable ($storageStatus), retour au stockage par défaut")
-                        prefs.edit { remove(PREF_STORAGE_TREE_URI) }
+                        try {
+                            context.contentResolver.releasePersistableUriPermission(
+                                customTreeUriString!!.toUri(),
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            )
+                        } catch (e: Exception) {
+                            Log.w("CameraUtils", "Impossible de libérer l'autorisation", e)
+                        }
+                        prefs.edit().remove(PREF_STORAGE_TREE_URI).apply()
                     }
 
                     if (useCustomTree) {
@@ -147,7 +163,7 @@ fun takeAndProcessPhoto(
                             val rootDir = DocumentFile.fromTreeUri(context, customTreeUriString!!.toUri())
                             var projectDir = rootDir?.findFile(safeProjet)
                             if (projectDir == null) projectDir = rootDir?.createDirectory(safeProjet)
-                            val fileName = buildUniquePhotoFileName(safeProjet, decor, sequence, captureDate) { candidate ->
+                            val fileName = buildUniquePhotoFileName(projet, decor, sequence, captureDate) { candidate ->
                                 projectDir?.findFile(candidate) != null
                             }
                             finalUri = projectDir?.createFile("image/jpeg", fileName)?.uri
@@ -155,21 +171,29 @@ fun takeAndProcessPhoto(
                     }
 
                     if (finalUri == null && !useCustomTree) {
-                        val projectDir = getDefaultPhotoProjectDirectory(context, safeProjet)
-                        if (!projectDir.exists() && !projectDir.mkdirs()) throw Exception("Impossible de créer le dossier $safeProjet")
-                        val fileName = buildUniquePhotoFileName(safeProjet, decor, sequence, captureDate) { candidate ->
-                            File(projectDir, candidate).exists()
+                        try {
+                            val projectDir = getDefaultPhotoProjectDirectory(context, safeProjet)
+                            if (!projectDir.exists() && !projectDir.mkdirs()) throw Exception("Impossible de créer le dossier $safeProjet")
+                            val fileName = buildUniquePhotoFileName(projet, decor, sequence, captureDate) { candidate ->
+                                File(projectDir, candidate).exists()
+                            }
+                            val outputFile = File(projectDir, fileName)
+                            outputFile.outputStream().use { finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                            finalUri = Uri.fromFile(outputFile)
+                        } catch (e: Exception) {
+                            // Stockage privé par défaut normalement toujours disponible, mais on
+                            // se protège au même titre que la branche SAF ci-dessus (ex : rare cas
+                            // où ce dossier se trouve sur une carte SD retirée en cours d'écriture).
+                            // Repli sur MediaStore juste après plutôt que d'échouer la capture.
+                            Log.e("CameraUtils", "Erreur stockage privé par défaut", e)
                         }
-                        val outputFile = File(projectDir, fileName)
-                        outputFile.outputStream().use { finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-                        finalUri = Uri.fromFile(outputFile)
                     }
 
                     if (finalUri == null) {
                         // MediaStore désambiguïse déjà automatiquement les noms en doublon au
                         // sein d'un même RELATIVE_PATH ; pas besoin d'une vérification manuelle
                         // supplémentaire ici (cas de repli, rarement atteint).
-                        val fileName = buildUniquePhotoFileName(safeProjet, decor, sequence, captureDate)
+                        val fileName = buildUniquePhotoFileName(projet, decor, sequence, captureDate)
                         val values = ContentValues().apply {
                             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
@@ -193,11 +217,11 @@ fun takeAndProcessPhoto(
 
                     bitmap.recycle()
                     finalBitmap.recycle()
-                    photoDao.insert(PhotoEntity(uri = finalUri.toString(), projet = safeProjet, sequence = sequence, decor = decor, date = currentDate))
+                    photoDao.insert(PhotoEntity(uri = finalUri.toString(), projet = projet, sequence = sequence, decor = decor, date = currentDate))
 
                     // Écriture des métadonnées EXIF (application, projet, décor, séquence) — best effort,
                     // ne doit jamais faire échouer la sauvegarde de la photo elle-même.
-                    writePhotoExif(context, finalUri, safeProjet, sequence, decor)
+                    writePhotoExif(context, finalUri, projet, sequence, decor)
 
                     if (!showInGallery) {
                         if (useCustomTree) {
@@ -207,7 +231,7 @@ fun takeAndProcessPhoto(
                             } catch (e: Exception) { Log.e("CameraUtils", "Erreur création .nomedia SAF", e) }
                         } else ensureDefaultNomedia(context, false)
                     }
-                    mainExecutor.execute { onPhotoSaved("Sauvegardée dans $safeProjet") }
+                    mainExecutor.execute { onPhotoSaved("Sauvegardée dans $projet") }
                 } catch (e: Throwable) {
                     Log.e("CameraUtils", "Erreur lors du traitement de la photo", e)
                     mainExecutor.execute { onPhotoSaved("Erreur : ${e.message ?: "Traitement échoué"}") }

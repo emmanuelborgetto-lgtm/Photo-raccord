@@ -42,6 +42,8 @@ import com.props.photo_raccord.screens.ProjectSelectionScreen
 import com.props.photo_raccord.screens.Screen
 import com.props.photo_raccord.screens.SessionScreen
 import com.props.photo_raccord.screens.SettingsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,6 +89,22 @@ fun AppNavigation(onThemeChanged: (String) -> Unit) {
     }
 
     LaunchedEffect(projet) { prefs.edit { putString("last_projet", projet) } }
+
+    // Le dernier projet ouvert est persisté de façon asynchrone (edit { } = apply(), pas de
+    // garantie d'écriture immédiate sur disque). Si l'application est fermée juste après la
+    // suppression de ce projet, ce préférence peut donc rester périmée au prochain lancement.
+    // On vérifie une fois, au démarrage, que ce projet existe toujours avant d'ouvrir une
+    // session dessus, plutôt que d'afficher silencieusement un projet fantôme.
+    LaunchedEffect(Unit) {
+        if (projet.isNotBlank()) {
+            val photoDao = AppDatabase.getDatabase(context).photoDao()
+            val exists = withContext(Dispatchers.IO) { photoDao.projetExiste(projet) }
+            if (!exists) {
+                projet = ""
+                currentScreen = Screen.PROJECT
+            }
+        }
+    }
 
     when (currentScreen) {
         Screen.PROJECT -> ProjectSelectionScreen(

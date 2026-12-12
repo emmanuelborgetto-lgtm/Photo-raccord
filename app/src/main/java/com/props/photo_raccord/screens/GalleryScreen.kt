@@ -112,7 +112,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.props.photo_raccord.AppDatabase
 import com.props.photo_raccord.BarlowCondensed
-import com.props.photo_raccord.DM_Mono
+import com.props.photo_raccord.PlexMono
 import com.props.photo_raccord.PhotoEntity
 import com.props.photo_raccord.utils.deletePhotoFile
 import com.props.photo_raccord.utils.importAndProcessPhoto
@@ -271,7 +271,7 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                     placeholder = {
                         Text(
                             "Rechercher...",
-                            fontFamily = DM_Mono
+                            fontFamily = PlexMono
                         )
                     },
                     leadingIcon = {
@@ -355,7 +355,7 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                         } else {
                             "Aucune photo ne correspond à votre recherche."
                         },
-                        fontFamily = DM_Mono
+                        fontFamily = PlexMono
                     )
                 }
             } else {
@@ -386,7 +386,7 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                                     header,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
-                                    fontFamily = DM_Mono,
+                                    fontFamily = PlexMono,
                                     fontWeight = FontWeight.Bold
                                 )
 
@@ -411,7 +411,7 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = DM_Mono
+                                    fontFamily = PlexMono
                                 )
                             }
                         }
@@ -603,7 +603,7 @@ private fun SortButton(
             Text(
                 label.uppercase(),
                 style = MaterialTheme.typography.labelMedium,
-                fontFamily = DM_Mono,
+                fontFamily = PlexMono,
                 color = contentColor,
                 maxLines = 1
             )
@@ -1099,7 +1099,7 @@ private fun EditPhotoDialog(
                     label = {
                         Text(
                             "Séquence",
-                            fontFamily = DM_Mono
+                            fontFamily = PlexMono
                         )
                     },
                     singleLine = true,
@@ -1114,7 +1114,7 @@ private fun EditPhotoDialog(
                     label = {
                         Text(
                             "Décor",
-                            fontFamily = DM_Mono
+                            fontFamily = PlexMono
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -1134,7 +1134,7 @@ private fun EditPhotoDialog(
                                 label = {
                                     Text(
                                         item,
-                                        fontFamily = DM_Mono
+                                        fontFamily = PlexMono
                                     )
                                 }
                             )
@@ -1158,7 +1158,7 @@ private fun EditPhotoDialog(
             ) {
                 Text(
                     "Enregistrer",
-                    fontFamily = DM_Mono
+                    fontFamily = PlexMono
                 )
             }
         },
@@ -1207,7 +1207,7 @@ private fun FabMenuItem(
         ) {
             Text(
                 label,
-                fontFamily = DM_Mono
+                fontFamily = PlexMono
             )
 
             Icon(

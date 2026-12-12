@@ -29,7 +29,7 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import com.props.photo_raccord.AppDatabase
-import com.props.photo_raccord.DM_Mono
+import com.props.photo_raccord.PlexMono
 import com.props.photo_raccord.utils.StorageStatus
 import com.props.photo_raccord.utils.checkStorageAccess
 import com.props.photo_raccord.utils.ensureDefaultNomedia
@@ -75,9 +75,25 @@ fun SettingsScreen(onThemeChanged: (String) -> Unit, onProjetRenamed: (String, S
     }
 
     fun resetToDefault() {
+        val previousUriString = customTreeUri
         customTreeUri = null
         prefs.edit { remove(PREF_STORAGE_TREE_URI) }
-        scope.launch(Dispatchers.IO) { ensureDefaultNomedia(context, showInGallery) }
+        scope.launch(Dispatchers.IO) {
+            // Libère l'autorisation persistée avant de l'oublier : sans ça, chaque
+            // réinitialisation laisse une autorisation inutilisée en place, jusqu'à la limite
+            // système de 128 autorisations persistées par application.
+            if (!previousUriString.isNullOrEmpty()) {
+                try {
+                    context.contentResolver.releasePersistableUriPermission(
+                        previousUriString.toUri(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (e: Exception) {
+                    Log.w("Settings", "Impossible de libérer l'ancienne autorisation", e)
+                }
+            }
+            ensureDefaultNomedia(context, showInGallery)
+        }
     }
 
     val projets by photoDao.getDistinctProjets().collectAsState(initial = emptyList())
@@ -230,7 +246,7 @@ fun SettingsScreen(onThemeChanged: (String) -> Unit, onProjetRenamed: (String, S
             title = { Text("Attention : dossier DCIM") },
             text = { Text("Vous avez sélectionné le dossier DCIM. Le masquage des photos dans la galerie ne fonctionnera pas de manière fiable dans ce dossier. Pour masquer efficacement les photos, choisissez plutôt le dossier PhotoRaccord proposé par défaut.") },
             confirmButton = { TextButton(onClick = {
-                pendingFolderUri?.let { applySelectedFolderAsync(context, prefs, it, showInGallery, scope) { it -> customTreeUri = it } }
+                pendingFolderUri?.let { applySelectedFolderAsync(context, prefs, it, showInGallery, scope) { customTreeUri = it } }
                 showDcimWarning = false; pendingFolderUri = null
             }) { Text("Utiliser quand même") } },
             dismissButton = { TextButton(onClick = { showDcimWarning = false; pendingFolderUri = null }) { Text("Annuler") } }
@@ -255,7 +271,21 @@ private fun isDcimTreeUri(uri: Uri): Boolean {
 private fun applySelectedFolderAsync(context: Context, prefs: android.content.SharedPreferences, selectedUri: Uri, showInGallery: Boolean, scope: kotlinx.coroutines.CoroutineScope, onApplied: (String) -> Unit) {
     scope.launch(Dispatchers.IO) {
         try {
+            val previousUriString = prefs.getString(PREF_STORAGE_TREE_URI, null)
             context.contentResolver.takePersistableUriPermission(selectedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            // Libère l'ancienne autorisation persistée avant d'en accumuler une nouvelle : sans
+            // ça, chaque changement de dossier laisse une autorisation inutilisée en place,
+            // jusqu'à la limite système de 128 autorisations persistées par application.
+            if (!previousUriString.isNullOrEmpty() && previousUriString != selectedUri.toString()) {
+                try {
+                    context.contentResolver.releasePersistableUriPermission(
+                        previousUriString.toUri(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (e: Exception) {
+                    Log.w("Settings", "Impossible de libérer l'ancienne autorisation", e)
+                }
+            }
             prefs.edit { putString(PREF_STORAGE_TREE_URI, selectedUri.toString()) }
             toggleNomediaFile(context, selectedUri.toString(), showInGallery)
             withContext(Dispatchers.Main) { onApplied(selectedUri.toString()) }
@@ -296,7 +326,7 @@ private fun ThemeButton(theme: String, onThemeChanged: (String) -> Unit, modifie
                 "HANADA" -> "Hanada"
                 else -> "Système"
             },
-            fontFamily = DM_Mono
+            fontFamily = PlexMono
         )
     }
 }

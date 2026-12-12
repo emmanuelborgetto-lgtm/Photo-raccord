@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.props.photo_raccord.AppDatabase
 import com.props.photo_raccord.BarlowCondensed
-import com.props.photo_raccord.DM_Mono
+import com.props.photo_raccord.PlexMono
 import com.props.photo_raccord.ProjectEntity
 import kotlinx.coroutines.launch
 
@@ -81,7 +81,7 @@ fun ProjectSelectionScreen(
             OutlinedTextField(
                 value = inputProjet,
                 onValueChange = { inputProjet = it },
-                placeholder = { Text("Nouveau projet", fontFamily = DM_Mono) },
+                placeholder = { Text("Nouveau projet", fontFamily = PlexMono) },
                 leadingIcon = { Icon(imageVector = Icons.Default.Movie, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,7 +98,7 @@ fun ProjectSelectionScreen(
                                 }
                             },
                             enabled = inputProjet.isNotBlank()
-                        ) { Text(text = "+ CRÉER", fontFamily = DM_Mono, fontWeight = FontWeight.Bold) }
+                        ) { Text(text = "+ CRÉER", fontFamily = PlexMono, fontWeight = FontWeight.Bold) }
                     }
                 },
                 singleLine = true,
@@ -108,7 +108,7 @@ fun ProjectSelectionScreen(
 
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-            Text(text = "${projetsExistants.size} PROJETS", style = MaterialTheme.typography.labelSmall, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
+            Text(text = "${projetsExistants.size} PROJETS", style = MaterialTheme.typography.labelSmall, fontFamily = PlexMono, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
             HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
         }
 
@@ -121,11 +121,11 @@ fun ProjectSelectionScreen(
                 Card(onClick = { onProjectSelected(item) }, interactionSource = interactionSource, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = cardBackgroundColor), shape = MaterialTheme.shapes.medium) {
                     Row(modifier = Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.width(52.dp).fillMaxHeight().background(if (isPressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-                            Text(text = String.format("%02d", index + 1), style = MaterialTheme.typography.bodyMedium, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = String.format("%02d", index + 1), style = MaterialTheme.typography.bodyMedium, fontFamily = PlexMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(modifier = Modifier.width(16.dp))
                         Text(text = item, style = MaterialTheme.typography.titleMedium, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(text = if (photoCount <= 1) "$photoCount photo" else "$photoCount photos", style = MaterialTheme.typography.bodySmall, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(horizontal = 8.dp))
+                        Text(text = if (photoCount <= 1) "$photoCount photo" else "$photoCount photos", style = MaterialTheme.typography.bodySmall, fontFamily = PlexMono, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(horizontal = 8.dp))
                         Icon(imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Sélectionner", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
                     }
                 }
@@ -133,9 +133,9 @@ fun ProjectSelectionScreen(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text(text = "Photo-raccord v$versionName - $buildDate", style = MaterialTheme.typography.bodySmall, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = " • ", style = MaterialTheme.typography.bodySmall, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = "À propos", style = MaterialTheme.typography.bodySmall, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { showAboutDialog = true })
+            Text(text = "Photo-raccord v$versionName - $buildDate", style = MaterialTheme.typography.bodySmall, fontFamily = PlexMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = " • ", style = MaterialTheme.typography.bodySmall, fontFamily = PlexMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = "À propos", style = MaterialTheme.typography.bodySmall, fontFamily = PlexMono, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { showAboutDialog = true })
         }
     }
 
@@ -145,17 +145,17 @@ fun ProjectSelectionScreen(
             title = { Text(text = "À PROPOS", fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(text = "Photo-raccord est une application dédiée à la prise de vue et au suivi des raccords sur les tournages cinématographiques et audiovisuels.\n\nElle permet d'organiser vos photographies par projet, séquence et décor.", style = MaterialTheme.typography.bodyMedium, fontFamily = DM_Mono)
+                    Text(text = "Photo-raccord est une application dédiée à la prise de vue et au suivi des raccords sur les tournages cinématographiques et audiovisuels.\n\nElle permet d'organiser vos photographies par projet, séquence et décor.", style = MaterialTheme.typography.bodyMedium, fontFamily = PlexMono)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = "Contact : ", style = MaterialTheme.typography.bodyMedium, fontFamily = DM_Mono)
-                        Text(text = "Emmanuel Borgetto", style = MaterialTheme.typography.bodyMedium, fontFamily = DM_Mono, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline, modifier = Modifier.clickable {
+                        Text(text = "Contact : ", style = MaterialTheme.typography.bodyMedium, fontFamily = PlexMono)
+                        Text(text = "Emmanuel Borgetto", style = MaterialTheme.typography.bodyMedium, fontFamily = PlexMono, color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline, modifier = Modifier.clickable {
                             val intent = Intent(Intent.ACTION_SENDTO).apply { data = ("mailto:emmanuel.borgetto@gmail.com?subject=" + Uri.encode("Photo-Raccord")).toUri() }
                             try { context.startActivity(intent) } catch (_: Exception) { }
                         })
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("FERMER", fontFamily = DM_Mono) } }
+            confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("FERMER", fontFamily = PlexMono) } }
         )
     }
 }

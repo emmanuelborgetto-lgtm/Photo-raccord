@@ -56,7 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.props.photo_raccord.AppDatabase
-import com.props.photo_raccord.DM_Mono
+import com.props.photo_raccord.PlexMono
 import com.props.photo_raccord.utils.StorageStatus
 import com.props.photo_raccord.utils.checkStorageAccess
 import kotlinx.coroutines.Dispatchers
@@ -142,7 +142,7 @@ fun SessionScreen(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onOpenSettings) {
-                        Text("Paramètres", fontFamily = DM_Mono)
+                        Text("Paramètres", fontFamily = PlexMono)
                     }
                 }
             }
@@ -152,7 +152,7 @@ fun SessionScreen(
         OutlinedTextField(
             value = sequence,
             onValueChange = onSequenceChange,
-            label = { Text("SÉQUENCE", fontFamily = DM_Mono) },
+            label = { Text("SÉQUENCE", fontFamily = PlexMono) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             trailingIcon = {
@@ -170,7 +170,7 @@ fun SessionScreen(
             OutlinedTextField(
                 value = decor,
                 onValueChange = onDecorChange,
-                label = { Text("DÉCOR", fontFamily = DM_Mono) },
+                label = { Text("DÉCOR", fontFamily = PlexMono) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 trailingIcon = {
@@ -190,7 +190,7 @@ fun SessionScreen(
                     items(filteredDecors) { item ->
                         SuggestionChip(
                             onClick = { onDecorChange(item) },
-                            label = { Text(item, fontFamily = DM_Mono) }
+                            label = { Text(item, fontFamily = PlexMono) }
                         )
                     }
                 }
@@ -208,7 +208,7 @@ fun SessionScreen(
             Text(
                 text = "OUVRIR L'APPAREIL PHOTO",
                 style = MaterialTheme.typography.labelLarge,
-                fontFamily = DM_Mono
+                fontFamily = PlexMono
             )
         }
 
@@ -221,7 +221,7 @@ fun SessionScreen(
             Text(
                 text = "VOIR LA GALERIE DU PROJET",
                 style = MaterialTheme.typography.labelLarge,
-                fontFamily = DM_Mono
+                fontFamily = PlexMono
             )
         }
     }

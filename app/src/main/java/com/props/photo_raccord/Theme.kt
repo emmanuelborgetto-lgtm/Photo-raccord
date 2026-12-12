@@ -30,11 +30,15 @@ import androidx.compose.material3.Typography
 
 // Définition des familles de polices
 val BarlowCondensed = FontFamily(
-    Font(R.font.barlow_condensed_regular, FontWeight.Normal)
+    Font(R.font.barlow_condensed_regular, FontWeight.Normal),
+    Font(R.font.barlow_condensed_semibold, FontWeight.SemiBold),
+    Font(R.font.barlow_condensed_bold, FontWeight.Bold)
 )
 
-val DM_Mono = FontFamily(
-    Font(R.font.dm_mono_regular, FontWeight.Normal)
+val PlexMono = FontFamily(
+    Font(R.font.ibm_plex_mono_regular, FontWeight.Normal),
+    Font(R.font.ibm_plex_mono_medium, FontWeight.Medium),
+    Font(R.font.ibm_plex_mono_bold, FontWeight.Bold)
 )
 
 @Composable
@@ -53,30 +57,38 @@ fun PhotoRaccordTheme(
                 fontSize = 16.sp
             ),
             bodySmall = TextStyle(
-                fontFamily = DM_Mono,
+                fontFamily = PlexMono,
                 fontSize = 12.sp
             ),
             labelSmall = TextStyle(
-                fontFamily = DM_Mono,
+                fontFamily = PlexMono,
                 fontSize = 8.sp
             ),
-                    labelLarge = TextStyle(
-                    fontFamily = DM_Mono,
-            fontWeight = FontWeight.Medium,
-            fontSize = 14.sp
-        ),
-        // Pour les grands titres
-        titleLarge = TextStyle(
-            fontFamily = BarlowCondensed,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-        ),
-        // Pour le texte standard
-        bodyLarge = TextStyle(
-            fontFamily = BarlowCondensed,
-            fontWeight = FontWeight.Normal,
-            fontSize = 16.sp
-        )
+            labelLarge = TextStyle(
+                fontFamily = PlexMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp
+            ),
+            // Pour les grands titres
+            titleLarge = TextStyle(
+                fontFamily = BarlowCondensed,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            // Pour le texte standard
+            bodyLarge = TextStyle(
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.Normal,
+                fontSize = 16.sp
+            ),
+            // Alignée sur bodyLarge : sans cette entrée, ce style retombait sur la police par
+            // défaut de Material3 au lieu de BarlowCondensed (ex : "Continuité & raccords
+            // visuels", "Dossier actuel : ..." dans les Paramètres).
+            bodyMedium = TextStyle(
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.Normal,
+                fontSize = 14.sp
+            )
         ),
         content = content
     )
