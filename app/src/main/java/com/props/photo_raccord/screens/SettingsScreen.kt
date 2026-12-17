@@ -9,7 +9,17 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -17,8 +27,28 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,6 +102,16 @@ fun SettingsScreen(onThemeChanged: (String) -> Unit, onProjetRenamed: (String, S
                 applySelectedFolderAsync(context, prefs, selectedUri, showInGallery, scope) { customTreeUri = it }
             }
         }
+    }
+
+    // Ouvre le sélecteur de dossier avec un point de départ explicite (racine du stockage interne).
+    // Sans point de départ, le sélecteur système recharge "le dernier emplacement utilisé par cette
+    // appli" ; si cette donnée mémorisée côté système est invalide, DocumentsUI plante au démarrage
+    // (NullPointerException dans ActionHandler.onLastAccessedStackLoaded) et entraîne la fermeture
+    // de l'appli. Un point de départ valide évite ce chemin ; l'utilisateur peut ensuite naviguer
+    // vers la carte SD depuis le menu du sélecteur.
+    fun launchFolderPicker() {
+        folderPickerLauncher.launch(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:"))
     }
 
     fun resetToDefault() {
@@ -151,7 +191,7 @@ fun SettingsScreen(onThemeChanged: (String) -> Unit, onProjetRenamed: (String, S
                                     }
                                     Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
                                     Button(
-                                        onClick = { folderPickerLauncher.launch(null) },
+                                        onClick = { launchFolderPicker() },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.error,
                                             contentColor = MaterialTheme.colorScheme.onError
@@ -163,7 +203,7 @@ fun SettingsScreen(onThemeChanged: (String) -> Unit, onProjetRenamed: (String, S
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { folderPickerLauncher.launch(null) }, Modifier.weight(1f)) { Text("Changer le dossier") }
+                            OutlinedButton(onClick = { launchFolderPicker() }, Modifier.weight(1f)) { Text("Changer le dossier") }
                             if (!customTreeUri.isNullOrEmpty()) IconButton(onClick = { resetToDefault() }) { Icon(Icons.Default.Close, "Réinitialiser") }
                         }
                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -246,7 +286,7 @@ fun SettingsScreen(onThemeChanged: (String) -> Unit, onProjetRenamed: (String, S
             title = { Text("Attention : dossier DCIM") },
             text = { Text("Vous avez sélectionné le dossier DCIM. Le masquage des photos dans la galerie ne fonctionnera pas de manière fiable dans ce dossier. Pour masquer efficacement les photos, choisissez plutôt le dossier PhotoRaccord proposé par défaut.") },
             confirmButton = { TextButton(onClick = {
-                pendingFolderUri?.let { applySelectedFolderAsync(context, prefs, it, showInGallery, scope) { customTreeUri = it } }
+                pendingFolderUri?.let { applySelectedFolderAsync(context, prefs, it, showInGallery, scope) { it -> customTreeUri = it } }
                 showDcimWarning = false; pendingFolderUri = null
             }) { Text("Utiliser quand même") } },
             dismissButton = { TextButton(onClick = { showDcimWarning = false; pendingFolderUri = null }) { Text("Annuler") } }

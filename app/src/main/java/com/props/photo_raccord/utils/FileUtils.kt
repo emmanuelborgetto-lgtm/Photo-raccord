@@ -1,5 +1,6 @@
 package com.props.photo_raccord.utils
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,6 +17,11 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.graphics.Paint
+import android.graphics.PointF
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import androidx.core.graphics.createBitmap
 
 /**
  * Décode une image en tentant d'abord sa pleine résolution d'origine — que ce soit une
@@ -76,6 +82,7 @@ private fun applyExifRotation(bitmap: Bitmap, path: String): Bitmap {
 }
 
 /** Creates a new bitmap with the original photo untouched and the banner appended below it. */
+@SuppressLint("UseKtx")
 fun createBanneredBitmap(
     source: Bitmap,
     projet: String,
@@ -111,50 +118,157 @@ fun updatePhotoBanner(
     newSequence: String,
     newDecor: String,
     date: String
-) {
+): Boolean {
     try {
         val uri = photoUriString.toUri()
         val sourceBitmap = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it)
-        } ?: return
+        } ?: return false
 
-        // Photos created by PhotoRaccord contain an 8% banner. Remove that
-        // old banner first, then rebuild the image with the new banner below.
         val photoHeight = (sourceBitmap.height / 1.08f).toInt()
         if (photoHeight <= 0 || photoHeight >= sourceBitmap.height) {
             sourceBitmap.recycle()
-            return
+            return false
         }
 
-        val photoOnly = Bitmap.createBitmap(
-            sourceBitmap,
-            0,
-            0,
-            sourceBitmap.width,
-            photoHeight
-        )
-
-        val updatedBitmap = createBanneredBitmap(
-            photoOnly,
-            projet,
-            date,
-            newDecor,
-            newSequence
-        )
+        val photoOnly = Bitmap.createBitmap(sourceBitmap, 0, 0, sourceBitmap.width, photoHeight)
+        val updatedBitmap = createBanneredBitmap(photoOnly, projet, date, newDecor, newSequence)
 
         context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
             updatedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
-        }
+        } ?: return false
 
-        // Mise à jour des métadonnées EXIF avec les nouvelles valeurs de séquence/décor,
-        // pour rester cohérent avec le bandeau visible sur la photo.
         writePhotoExif(context, uri, projet, newSequence, newDecor)
 
         photoOnly.recycle()
         updatedBitmap.recycle()
         sourceBitmap.recycle()
+        return true
     } catch (e: Exception) {
         Log.e("FileUtils", "Erreur bandeau", e)
+        return false
+    }
+}
+
+/** Quadrilatère en pixels, dans l'espace de l'image source (bandeau exclu). */
+data class CropQuad(
+    val topLeft: PointF,
+    val topRight: PointF,
+    val bottomRight: PointF,
+    val bottomLeft: PointF
+)
+
+/** Pivote un bitmap de [degrees] degrés dans le sens horaire. Retourne la source si 0°. */
+fun rotateBitmapCW(source: Bitmap, degrees: Int): Bitmap {
+    val d = ((degrees % 360) + 360) % 360
+    if (d == 0) return source
+    val matrix = Matrix().apply { postRotate(d.toFloat()) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
+
+/**
+ * Recadre [source] selon le quadrilatère [quad] en corrigeant la perspective :
+ * le quadrilatère (trapèze, parallélogramme déformé…) est « redressé » en rectangle.
+ *
+ * La taille du rectangle de sortie est estimée à partir des longueurs moyennes des
+ * côtés opposés (approximation raisonnable tant que l'angle de prise de vue n'est
+ * pas trop rasant). Retourne null si le quadrilatère est dégénéré ou trop petit.
+ */
+fun perspectiveCropBitmap(source: Bitmap, quad: CropQuad): Bitmap? {
+    val w = source.width
+    val h = source.height
+    if (w <= 0 || h <= 0) return null
+
+    fun clamp(p: PointF) = PointF(p.x.coerceIn(0f, w.toFloat()), p.y.coerceIn(0f, h.toFloat()))
+    val tl = clamp(quad.topLeft)
+    val tr = clamp(quad.topRight)
+    val br = clamp(quad.bottomRight)
+    val bl = clamp(quad.bottomLeft)
+
+    fun dist(a: PointF, b: PointF): Float = hypot(a.x - b.x, a.y - b.y)
+    val outW = ((dist(tl, tr) + dist(bl, br)) / 2f).roundToInt()
+    val outH = ((dist(tl, bl) + dist(tr, br)) / 2f).roundToInt()
+    if (outW < 16 || outH < 16) return null
+
+    val src = floatArrayOf(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y)
+    val dst = floatArrayOf(
+        0f, 0f,
+        outW.toFloat(), 0f,
+        outW.toFloat(), outH.toFloat(),
+        0f, outH.toFloat()
+    )
+
+    val matrix = Matrix()
+    // setPolyToPoly avec 4 points calcule une homographie complète : c'est ce qui
+    // distingue la correction de perspective d'un simple recadrage rectangulaire.
+    if (!matrix.setPolyToPoly(src, 0, dst, 0, 4)) return null
+
+    val result = createBitmap(outW, outH)
+    val canvas = Canvas(result)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    canvas.drawBitmap(source, matrix, paint)
+    return result
+}
+
+/**
+ * Recadre une photo déjà enregistrée (avec son bandeau) selon [quad], puis réécrit
+ * le fichier : bandeau retiré → rotation éventuelle → recadrage perspective →
+ * nouveau bandeau identique → EXIF.
+ *
+ * [quad] est exprimé en pixels dans l'espace de la partie photo APRÈS rotation
+ * de [rotationSteps] × 90° (même repère que l'aperçu de l'écran de recadrage).
+ *
+ * Retourne true si la réécriture a réussi, false sinon (fichier laissé intact).
+ */
+fun cropPhotoWithPerspective(
+    context: Context,
+    photoUriString: String,
+    projet: String,
+    sequence: String,
+    decor: String,
+    date: String,
+    quad: CropQuad,
+    rotationSteps: Int
+): Boolean {
+    try {
+        val uri = photoUriString.toUri()
+        val sourceBitmap = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it)
+        } ?: return false
+
+        // Même invariant que updatePhotoBanner : le bandeau occupe les 8 % inférieurs.
+        val photoHeight = (sourceBitmap.height / 1.08f).toInt()
+        if (photoHeight <= 0 || photoHeight >= sourceBitmap.height) {
+            sourceBitmap.recycle()
+            return false
+        }
+        val photoOnly = Bitmap.createBitmap(sourceBitmap, 0, 0, sourceBitmap.width, photoHeight)
+        sourceBitmap.recycle() // libéré tôt : plus utilisé
+
+        val rotated = rotateBitmapCW(photoOnly, rotationSteps * 90)
+        if (rotated !== photoOnly) photoOnly.recycle()
+
+        val cropped = perspectiveCropBitmap(rotated, quad)
+        rotated.recycle()
+        if (cropped == null) return false
+
+        val updatedBitmap = createBanneredBitmap(cropped, projet, date, decor, sequence)
+
+        val success = context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+            updatedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            true
+        } ?: false
+
+        if (success) {
+            writePhotoExif(context, uri, projet, sequence, decor)
+        }
+
+        cropped.recycle()
+        updatedBitmap.recycle()
+        return success
+    } catch (e: Exception) {
+        Log.e("FileUtils", "Erreur recadrage perspective", e)
+        return false
     }
 }
 
@@ -196,6 +310,7 @@ private fun decodeSelectedImage(
     }
 }
 
+@SuppressLint("UseKtx")
 fun importAndProcessPhoto(
     context: Context,
     sourceUri: Uri,
@@ -238,7 +353,7 @@ fun importAndProcessPhoto(
     // BitmapFactory cannot reliably decode the selected URI.
     val bitmap = decodeSelectedImage(context, sourceUri)
     val finalBitmap = createBanneredBitmap(bitmap, projet, date, decor, sequence)
-    var finalUri: Uri? = null
+    var finalUri: Uri?
 
     try {
         if (useCustomTree) {

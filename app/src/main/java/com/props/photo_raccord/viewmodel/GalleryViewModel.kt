@@ -134,17 +134,17 @@ class GalleryViewModel(private val photoDao: PhotoDao) : ViewModel() {
             // Build grouping key depending on current sort option
             val groups = when (sort) {
                 SortOption.DATE_DESC, SortOption.DATE_ASC -> {
-                    sortedList.groupBy { (_, photo) -> "Date : ${photo.date.substringBefore(" ")}" }
+                    sortedList.groupBy { [_, photo] -> "Date : ${photo.date.substringBefore(" ")}" }
                 }
                 SortOption.SEQUENCE_ASC, SortOption.SEQUENCE_DESC -> {
-                    sortedList.groupBy { (_, photo) -> "Séquence ${photo.sequence}" }
+                    sortedList.groupBy { [_, photo] -> "Séquence ${photo.sequence}" }
                 }
                 SortOption.DECOR_ASC, SortOption.DECOR_DESC -> {
-                    sortedList.groupBy { (_, photo) -> "Décor : ${photo.decor}" }
+                    sortedList.groupBy { [_, photo] -> "Décor : ${photo.decor}" }
                 }
             }
             // Preserve group ordering as in sortedList (to keep list order stable)
-            val orderedKeys = sortedList.map { (_, photo) ->
+            val orderedKeys = sortedList.map { [_, photo] ->
                 when (sort) {
                     SortOption.DATE_DESC, SortOption.DATE_ASC -> "Date : ${photo.date.substringBefore(" ")}"
                     SortOption.SEQUENCE_ASC, SortOption.SEQUENCE_DESC -> "Séquence ${photo.sequence}"

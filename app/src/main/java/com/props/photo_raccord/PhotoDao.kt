@@ -19,9 +19,11 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 data class ProjetCount(val projet: String, val count: Int)
+data class DecorCount(val decor: String, val count: Int)
 
 @Dao
 interface PhotoDao {
+    // ---------- Comptages et listes (Flow) ----------
     @Query("SELECT projet, COUNT(*) as count FROM photos GROUP BY projet")
     fun getPhotoCountsByProjet(): Flow<List<ProjetCount>>
 
@@ -31,7 +33,6 @@ interface PhotoDao {
     @Insert
     suspend fun insert(photo: PhotoEntity)
 
-    /** Liste tous les projets, y compris ceux qui n'ont aucune photo. */
     @Query("""
         SELECT p.nom
         FROM projets p
@@ -48,17 +49,32 @@ interface PhotoDao {
     """)
     fun getDistinctProjets(): Flow<List<String>>
 
-    /** Vérification légère (pas de chargement de liste) utilisée au démarrage de l'application
-     * pour confirmer que le dernier projet ouvert existe toujours avant d'y rouvrir une session. */
     @Query("SELECT EXISTS(SELECT 1 FROM projets WHERE nom = :nom)")
     suspend fun projetExiste(nom: String): Boolean
 
     @Query("SELECT DISTINCT decor FROM photos WHERE projet = :projet AND decor != '' ORDER BY decor ASC")
     fun getDistinctDecorsParProjet(projet: String): Flow<List<String>>
 
+    @Query("""
+        SELECT decor, COUNT(*) as count
+        FROM photos
+        WHERE projet = :projet AND decor != ''
+        GROUP BY decor
+        ORDER BY decor COLLATE NOCASE
+    """)
+    fun getDecorCountsParProjet(projet: String): Flow<List<DecorCount>>
+
+    // ---------- Lectures ponctuelles ----------
     @Query("SELECT * FROM photos")
     suspend fun getAllPhotosOnce(): List<PhotoEntity>
 
+    @Query("SELECT * FROM photos WHERE id IN (:ids)")
+    suspend fun getPhotosByIds(ids: List<Long>): List<PhotoEntity>
+
+    @Query("SELECT * FROM photos WHERE projet = :projet AND decor = :decor")
+    suspend fun getPhotosByProjetAndDecor(projet: String, decor: String): List<PhotoEntity>
+
+    // ---------- Gestion des projets ----------
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun createProjet(projet: ProjectEntity)
 
@@ -86,15 +102,17 @@ interface PhotoDao {
         deleteProjetRecord(projectName)
     }
 
+    // ---------- Mises à jour ----------
     @Update
     suspend fun update(photo: PhotoEntity)
+
+    @Update
+    suspend fun updatePhotos(photos: List<PhotoEntity>)
 
     @Delete
     suspend fun deletePhotos(photos: List<PhotoEntity>)
 
-    /** Migration logique : récupère les anciens projets qui n'étaient connus
-     * que par la table photos. La date de migration sert de date de création
-     * de secours pour ces projets historiques. */
+    // ---------- Migration logique ----------
     @Query("INSERT OR IGNORE INTO projets(nom, createdAt) SELECT projet, CAST(strftime('%s','now') AS INTEGER) * 1000 FROM photos WHERE projet != ''")
     suspend fun importExistingProjects()
 }

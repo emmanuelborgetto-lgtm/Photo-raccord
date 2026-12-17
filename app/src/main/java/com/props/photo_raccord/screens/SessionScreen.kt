@@ -18,24 +18,34 @@
 package com.props.photo_raccord.screens
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,20 +59,29 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.props.photo_raccord.AppDatabase
+import com.props.photo_raccord.BarlowCondensed
+import com.props.photo_raccord.DecorCount
 import com.props.photo_raccord.PlexMono
+import com.props.photo_raccord.PhotoEntity
 import com.props.photo_raccord.utils.StorageStatus
 import com.props.photo_raccord.utils.checkStorageAccess
+import com.props.photo_raccord.utils.updatePhotoBanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionScreen(
     projet: String, sequence: String, decor: String,
@@ -72,23 +91,72 @@ fun SessionScreen(
 ) {
     val context = LocalContext.current
     val photoDao = remember { AppDatabase.getDatabase(context).photoDao() }
+    val scope = rememberCoroutineScope()
+
     val decorsExistants by photoDao.getDistinctDecorsParProjet(projet).collectAsState(initial = emptyList())
-    // Suggestions filtrées (et non plus simplement réordonnées comme avant) : la liste reste
-    // toujours courte, ne recouvre jamais le champ de texte, et n'utilise aucun popup — donc
-    // aucun risque de faire perdre le focus du champ (et donc de fermer le clavier).
+    val decorCounts by photoDao.getDecorCountsParProjet(projet).collectAsState(initial = emptyList())
+
     val filteredDecors = remember(decor, decorsExistants) {
         if (decor.isBlank()) decorsExistants.take(8)
         else decorsExistants.filter { it.contains(decor, ignoreCase = true) }.take(8)
     }
 
-    // Vérification du dossier de stockage dès l'ouverture de cet écran, qui est le premier
-    // écran significatif affiché après un redémarrage de l'application (projet déjà
-    // sélectionné). Permet de prévenir avant même d'ouvrir l'appareil photo.
+    // --- État de la gestion des décors ---
+    var showDecorManagement by remember { mutableStateOf(false) }
+    var renameDecorOld by remember { mutableStateOf<String?>(null) }
+    var renameProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    // Vérification du dossier de stockage dès l'ouverture de cet écran
     var storageStatus by remember { mutableStateOf<StorageStatus>(StorageStatus.Default) }
     LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("photo_raccord_prefs", Context.MODE_PRIVATE)
         val customTreeUri = prefs.getString("storage_tree_uri", null)
         storageStatus = withContext(Dispatchers.IO) { checkStorageAccess(context, customTreeUri) }
+    }
+
+    /** Applique un renommage (ou une fusion) de décor sur toutes les photos du projet. */
+    fun applyDecorRename(oldDecor: String, newDecor: String) {
+        scope.launch {
+            val photos = photoDao.getPhotosByProjetAndDecor(projet, oldDecor)
+            val total = photos.size
+            var done = 0
+            var errors = 0
+            val updatedPhotos = mutableListOf<PhotoEntity>()
+
+            withContext(Dispatchers.Main) { renameProgress = 0 to total }
+
+            withContext(Dispatchers.IO) {
+                photos.forEach { photo ->
+                    val success = updatePhotoBanner(
+                        context,
+                        photo.uri,
+                        photo.projet,
+                        photo.sequence,
+                        newDecor,
+                        photo.date
+                    )
+                    if (success) {
+                        updatedPhotos.add(photo.copy(decor = newDecor))
+                    } else {
+                        errors++
+                    }
+                    done++
+                    withContext(Dispatchers.Main) { renameProgress = done to total }
+                }
+                if (updatedPhotos.isNotEmpty()) {
+                    photoDao.updatePhotos(updatedPhotos)
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                renameProgress = null
+                val message = buildString {
+                    append("${updatedPhotos.size}/$total photo(s) mise(s) à jour")
+                    if (errors > 0) append(" — $errors erreur(s)")
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     Column(
@@ -98,7 +166,7 @@ fun SessionScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // En-tête
+        // --- En-tête ---
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Start,
@@ -148,7 +216,7 @@ fun SessionScreen(
             }
         }
 
-        // Champ Séquence
+        // --- Champ Séquence ---
         OutlinedTextField(
             value = sequence,
             onValueChange = onSequenceChange,
@@ -164,8 +232,7 @@ fun SessionScreen(
             }
         )
 
-        // Champ Décor + suggestions sous forme de chips (pas de popup, jamais de recouvrement,
-        // clavier stable même quand la liste des décors existants est longue)
+        // --- Champ Décor + suggestions + bouton Gérer ---
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = decor,
@@ -182,11 +249,28 @@ fun SessionScreen(
                 }
             )
 
-            if (filteredDecors.isNotEmpty()) {
+            // La LazyRow s'affiche dès qu'il y a des décors dans le projet, même si le filtre
+// courant n'en laisse passer aucun : le chip "Gérer" reste ainsi toujours accessible.
+            if (decorCounts.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    item(key = "__manage__") {
+                        AssistChip(
+                            onClick = { showDecorManagement = true },
+                            label = {
+                                Text("Gérer (${decorCounts.size})", fontFamily = PlexMono)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                     items(filteredDecors) { item ->
                         SuggestionChip(
                             onClick = { onDecorChange(item) },
@@ -197,7 +281,7 @@ fun SessionScreen(
             }
         }
 
-        // Boutons d'action
+        // --- Boutons d'action ---
         Button(
             onClick = onStartCamera,
             modifier = Modifier
@@ -225,4 +309,235 @@ fun SessionScreen(
             )
         }
     }
+
+    // --- Dialogue : gestion des décors ---
+    if (showDecorManagement) {
+        DecorManagementDialog(
+            projet = projet,
+            decors = decorCounts,
+            onRenameRequest = { oldDecor -> renameDecorOld = oldDecor },
+            onDismiss = { showDecorManagement = false }
+        )
+    }
+
+    // --- Dialogue : renommage d'un décor ---
+    renameDecorOld?.let { oldDecor ->
+        RenameDecorDialog(
+            oldDecor = oldDecor,
+            existingDecorsInProject = decorsExistants,
+            onConfirm = { newDecor ->
+                renameDecorOld = null
+                applyDecorRename(oldDecor, newDecor)
+            },
+            onDismiss = { renameDecorOld = null }
+        )
+    }
+
+    // --- Dialogue : progression (modal, non annulable) ---
+    renameProgress?.let { [current, total] ->
+        AlertDialog(
+            onDismissRequest = { /* non annulable */ },
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            ),
+            title = {
+                Text(
+                    "Mise à jour en cours",
+                    fontFamily = BarlowCondensed,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "$current / $total photo${if (total > 1) "s" else ""}",
+                        fontFamily = PlexMono
+                    )
+                    LinearProgressIndicator(
+                        progress = { current.toFloat() / total.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+}
+
+/** Liste les décors du projet avec leur nombre de photos. */
+@Composable
+private fun DecorManagementDialog(
+    projet: String,
+    decors: List<DecorCount>,
+    onRenameRequest: (oldDecor: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .fillMaxHeight(0.8f),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "DÉCORS DU PROJET",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontFamily = BarlowCondensed,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Fermer")
+                    }
+                }
+                Text(
+                    projet.uppercase(),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = PlexMono,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(8.dp))
+
+                if (decors.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Aucun décor enregistré dans ce projet.",
+                            fontFamily = PlexMono,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(decors, key = { it.decor }) { decorInfo ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    decorInfo.decor,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontFamily = BarlowCondensed,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${decorInfo.count} photo${if (decorInfo.count > 1) "s" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = PlexMono,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                                IconButton(onClick = { onRenameRequest(decorInfo.decor) }) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Renommer ${decorInfo.decor}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dialogue de renommage d'un décor du projet courant, avec détection de conflit
+ * en temps réel. Règles :
+ * - Le nom saisi est trim() avant validation.
+ * - Vide → bouton désactivé.
+ * - Identique à l'ancien nom (après trim) → bouton désactivé (no-op).
+ * - Conflit (un autre décor du même projet correspond insensiblement à la casse) →
+ *   le bouton devient "Fusionner" et on renvoie la valeur EXISTANTE du décor
+ *   (casse préservée). C'est l'existant qui prime lors d'une fusion.
+ */
+@Composable
+private fun RenameDecorDialog(
+    oldDecor: String,
+    existingDecorsInProject: List<String>,
+    onConfirm: (newDecor: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newDecor by remember(oldDecor) { mutableStateOf(oldDecor) }
+    val trimmedNew = newDecor.trim()
+
+    val conflict: String? = remember(trimmedNew, existingDecorsInProject, oldDecor) {
+        if (trimmedNew.isEmpty()) return@remember null
+        val others = existingDecorsInProject.filter { it != oldDecor }
+        others.firstOrNull { it == trimmedNew }
+            ?: others.firstOrNull {
+                it.trim().equals(trimmedNew, ignoreCase = true)
+            }
+    }
+
+    val isNoOp = trimmedNew == oldDecor
+    val isEmpty = trimmedNew.isEmpty()
+    val canConfirm = !isEmpty && !isNoOp
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                "Renommer le décor",
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = newDecor,
+                    onValueChange = { newDecor = it },
+                    label = { Text("Nouveau nom", fontFamily = PlexMono) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (conflict != null) {
+                    Text(
+                        "Un décor nommé \"$conflict\" existe déjà dans ce projet. Les photos seront fusionnées sous ce nom.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = PlexMono,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val target = conflict ?: trimmedNew
+                    onConfirm(target)
+                },
+                enabled = canConfirm
+            ) {
+                Text(
+                    if (conflict != null) "Fusionner" else "Renommer",
+                    fontFamily = PlexMono
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annuler") }
+        }
+    )
 }

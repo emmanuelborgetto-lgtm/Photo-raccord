@@ -18,16 +18,23 @@ import com.props.photo_raccord.PhotoDao
 import com.props.photo_raccord.PhotoEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executor
+import androidx.core.content.edit
 
 private const val PREFS_NAME = "photo_raccord_prefs"
 private const val PREF_STORAGE_TREE_URI = "storage_tree_uri"
 private const val PREF_SHOW_IN_GALLERY = "show_in_gallery"
+
+// Scope lié à l'application plutôt qu'à l'écran caméra : le traitement d'une photo doit aller
+// jusqu'au bout (fichier + base de données) même si l'utilisateur quitte l'écran juste après le
+// déclenchement. Avec le scope de l'écran, ce traitement était annulé en silence dans ce cas :
+// ni photo référencée, ni notification.
+private val photoProcessingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 fun getDefaultPhotoDirectory(context: Context): File = File(context.getExternalFilesDir(null) ?: context.filesDir, "PhotoRaccord")
 fun getDefaultPhotoProjectDirectory(context: Context, projet: String): File = File(getDefaultPhotoDirectory(context), projet)
@@ -96,9 +103,16 @@ fun ensureDefaultNomedia(context: Context, showInGallery: Boolean) {
 // decodeFullResolutionSafely est désormais définie dans FileUtils.kt (même package),
 // et partagée entre la capture caméra et l'import de photos.
 
+/**
+ * Prend une photo, y incruste le bandeau, l'enregistre (dossier SAF choisi, ou stockage par défaut)
+ * et la référence en base.
+ *
+ * Garantie : [onPhotoSaved] est appelé exactement UNE fois par photo, sur le thread principal,
+ * avec le message de succès ou d'erreur. L'écran s'appuie dessus pour compter les photos en cours.
+ */
 fun takeAndProcessPhoto(
-    context: Context, imageCapture: ImageCapture, cameraExecutor: Executor,
-    coroutineScope: CoroutineScope, photoDao: PhotoDao, projet: String,
+    context: Context, imageCapture: ImageCapture,
+    photoDao: PhotoDao, projet: String,
     sequence: String, decor: String, onPhotoSaved: (String) -> Unit
 ) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -120,9 +134,12 @@ fun takeAndProcessPhoto(
     val tempFile = File(context.cacheDir, "temp_capture_${System.currentTimeMillis()}.jpg")
     val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
 
-    imageCapture.takePicture(outputOptions, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
+    // Callbacks sur le thread principal : ils se contentent de lancer le traitement (scope applicatif)
+    // ou de signaler une erreur. Pas besoin d'un exécuteur dédié, qu'il fallait en plus arrêter à la
+    // sortie de l'écran, ce qui pouvait empêcher la livraison du résultat de la capture.
+    imageCapture.takePicture(outputOptions, mainExecutor, object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-            coroutineScope.launch(Dispatchers.IO) {
+            photoProcessingScope.launch {
                 try {
                     val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(tempFile.absolutePath, boundsOptions)
@@ -155,7 +172,7 @@ fun takeAndProcessPhoto(
                         } catch (e: Exception) {
                             Log.w("CameraUtils", "Impossible de libérer l'autorisation", e)
                         }
-                        prefs.edit().remove(PREF_STORAGE_TREE_URI).apply()
+                        prefs.edit { remove(PREF_STORAGE_TREE_URI) }
                     }
 
                     if (useCustomTree) {
@@ -219,19 +236,28 @@ fun takeAndProcessPhoto(
                     finalBitmap.recycle()
                     photoDao.insert(PhotoEntity(uri = finalUri.toString(), projet = projet, sequence = sequence, decor = decor, date = currentDate))
 
-                    // Écriture des métadonnées EXIF (application, projet, décor, séquence) — best effort,
-                    // ne doit jamais faire échouer la sauvegarde de la photo elle-même.
-                    writePhotoExif(context, finalUri, projet, sequence, decor)
+                    // La photo est enregistrée et référencée en base : on confirme tout de suite.
+                    // Les finitions ci-dessous sont facultatives et parfois lentes (SAF, réécriture
+                    // du fichier pour l'EXIF) : elles ne doivent ni retarder cette confirmation,
+                    // ni la transformer en erreur si elles échouent.
+                    val savedUri: Uri = finalUri
+                    mainExecutor.execute { onPhotoSaved("Sauvegardée dans $projet") }
 
-                    if (!showInGallery) {
-                        if (useCustomTree) {
-                            try {
+                    try {
+                        // Métadonnées EXIF (application, projet, décor, séquence) — best effort.
+                        writePhotoExif(context, savedUri, projet, sequence, decor)
+
+                        if (!showInGallery) {
+                            if (useCustomTree) {
                                 val rootDir = DocumentFile.fromTreeUri(context, customTreeUriString!!.toUri())
                                 if (rootDir != null && rootDir.findFile(".nomedia") == null) rootDir.createFile("application/octet-stream", ".nomedia")
-                            } catch (e: Exception) { Log.e("CameraUtils", "Erreur création .nomedia SAF", e) }
-                        } else ensureDefaultNomedia(context, false)
+                            } else ensureDefaultNomedia(context, false)
+                        }
+                    } catch (e: Throwable) {
+                        // Throwable (et non Exception) : une Error ici ne doit pas remonter au catch
+                        // général et produire un second message pour la même photo.
+                        Log.w("CameraUtils", "Finitions facultatives échouées (EXIF / .nomedia)", e)
                     }
-                    mainExecutor.execute { onPhotoSaved("Sauvegardée dans $projet") }
                 } catch (e: Throwable) {
                     Log.e("CameraUtils", "Erreur lors du traitement de la photo", e)
                     mainExecutor.execute { onPhotoSaved("Erreur : ${e.message ?: "Traitement échoué"}") }
@@ -240,7 +266,7 @@ fun takeAndProcessPhoto(
         }
         override fun onError(exception: ImageCaptureException) {
             Log.e("CameraX", "Erreur de capture", exception)
-            mainExecutor.execute { onPhotoSaved("Erreur : ${exception.message ?: "Capture échouée"}") }
+            onPhotoSaved("Erreur : ${exception.message ?: "Capture échouée"}")
         }
     })
 }

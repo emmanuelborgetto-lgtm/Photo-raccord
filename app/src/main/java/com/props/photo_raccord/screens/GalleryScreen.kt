@@ -10,8 +10,10 @@
 
 package com.props.photo_raccord.screens
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,7 +23,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -38,22 +42,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items          // pour LazyRow (BatchEditPhotoDialog, EditPhotoDialog)
+import androidx.compose.foundation.lazy.grid.items     // pour LazyVerticalGrid (grille des photos)
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -64,11 +73,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
@@ -122,9 +131,12 @@ import com.props.photo_raccord.viewmodel.GalleryViewModelFactory
 import com.props.photo_raccord.viewmodel.SortOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.material.icons.filled.Crop
+import com.props.photo_raccord.utils.CropQuad
+import com.props.photo_raccord.utils.cropPhotoWithPerspective
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryScreen(projet: String, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -143,108 +155,236 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
     val sortOption by viewModel.sortOption.collectAsState()
 
     val sortStates = remember {
-        mutableStateOf(
-            mapOf(
-                "date" to false,
-                "sequence" to false,
-                "decor" to false
-            )
-        )
+        mutableStateOf(mapOf("date" to false, "sequence" to false, "decor" to false))
     }
 
     fun handleSortClick(sortType: String) {
         val newState = !(sortStates.value[sortType] ?: false)
-
-        sortStates.value = sortStates.value.toMutableMap().apply {
-            put(sortType, newState)
-        }
-
+        sortStates.value = sortStates.value.toMutableMap().apply { put(sortType, newState) }
         viewModel.sortOption.value = when (sortType) {
-            "date" -> if (newState) {
-                SortOption.DATE_ASC
-            } else {
-                SortOption.DATE_DESC
-            }
-
-            "sequence" -> if (newState) {
-                SortOption.SEQUENCE_ASC
-            } else {
-                SortOption.SEQUENCE_DESC
-            }
-
-            "decor" -> if (newState) {
-                SortOption.DECOR_ASC
-            } else {
-                SortOption.DECOR_DESC
-            }
-
+            "date" -> if (newState) SortOption.DATE_ASC else SortOption.DATE_DESC
+            "sequence" -> if (newState) SortOption.SEQUENCE_ASC else SortOption.SEQUENCE_DESC
+            "decor" -> if (newState) SortOption.DECOR_ASC else SortOption.DECOR_DESC
             else -> SortOption.DATE_DESC
         }
     }
 
+    // État sélection multiple
+    var selectedPhotoIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBatchEditDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    val selectionMode = selectedPhotoIds.isNotEmpty()
+    val visibleIds = remember(filteredSortedIndexedPhotos) {
+        filteredSortedIndexedPhotos.map { it.second.id }.toSet()
+    }
+    val allVisibleSelected = remember(selectedPhotoIds, visibleIds) {
+        visibleIds.isNotEmpty() && selectedPhotoIds.containsAll(visibleIds)
+    }
+
+    // Back : quitte le mode sélection (prioritaire sur le BackHandler d'AppNavigation, car
+    // enregistré après lui dans la hiérarchie de composition).
+    if (selectionMode) {
+        BackHandler { selectedPhotoIds = emptySet() }
+    }
+
+    // État ancien (fullscreen)
     var selectedPhotoId by remember { mutableStateOf<Long?>(null) }
+
+    // Version par photo, incrémentée quand le fichier image est modifié sur place
+    // (bandeau ou recadrage). Sert de clé de cache Coil pour forcer le rechargement
+    // de la vignette ET de l'image plein écran, sans changer l'URI stockée en base.
+    var photoVersions by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    fun bumpPhotoVersion(photoId: Long) {
+        photoVersions = photoVersions + (photoId to ((photoVersions[photoId] ?: 0) + 1))
+    }
     var importedSourceUri by remember { mutableStateOf<Uri?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
 
-    /*
-     * Cette liste correspond exactement à l'ordre actuellement sélectionné
-     * dans la galerie. Le HorizontalPager doit utiliser cette liste et non
-     * la liste brute des photos.
-     */
     val snapshotPhotoList = remember(filteredSortedIndexedPhotos) {
         filteredSortedIndexedPhotos.map { it.second }
     }
 
     val scope = rememberCoroutineScope()
 
-    val imagePickerLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.OpenDocument()
-        ) { uri ->
-            if (uri != null) {
-                importedSourceUri = uri
-                showImportDialog = true
+    val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importedSourceUri = uri
+            showImportDialog = true
+        }
+    }
+
+    // --- Actions groupées ---
+
+    fun applyBatchEdit(newSequence: String?, newDecor: String?) {
+        val ids = selectedPhotoIds.toList()
+        if (ids.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val photos = photoDao.getPhotosByIds(ids)
+            batchProgress = 0 to photos.size
+            var errors = 0
+            val updatedPhotos = mutableListOf<PhotoEntity>()
+            photos.forEachIndexed { index, photo ->
+                try {
+                    val updated = photo.copy(
+                        sequence = newSequence ?: photo.sequence,
+                        decor = newDecor ?: photo.decor
+                    )
+                    if (updated != photo) {
+                        updatePhotoBanner(
+                            context, updated.uri, updated.projet,
+                            updated.sequence, updated.decor, updated.date
+                        )
+                        updatedPhotos.add(updated)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("GalleryScreen", "Erreur MAJ photo ${photo.id}", e)
+                    errors++
+                }
+                batchProgress = (index + 1) to photos.size
+            }
+            if (updatedPhotos.isNotEmpty()) photoDao.updatePhotos(updatedPhotos)
+            withContext(Dispatchers.Main) {
+                batchProgress = null
+                selectedPhotoIds = emptySet()
+                if (errors > 0) {
+                    android.widget.Toast.makeText(
+                        context, "$errors erreur(s) lors de la mise à jour",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
+    }
 
-    Box(
-        modifier = Modifier.fillMaxSize()
-    ) {
+    fun applyBatchDelete() {
+        val ids = selectedPhotoIds.toList()
+        if (ids.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val photos = photoDao.getPhotosByIds(ids)
+            photos.forEach { deletePhotoFile(context, it) }
+            photoDao.deletePhotos(photos)
+            withContext(Dispatchers.Main) {
+                selectedPhotoIds = emptySet()
+                android.widget.Toast.makeText(
+                    context, "${photos.size} photo(s) supprimée(s)",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    fun shareMultiplePhotos() {
+        val ids = selectedPhotoIds.toList()
+        if (ids.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val photos = photoDao.getPhotosByIds(ids)
+            val uris = photos.mapNotNull { photo ->
+                try {
+                    val sourceUri = photo.uri.toUri()
+                    if (sourceUri.scheme == "file") {
+                        FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            File(sourceUri.path!!)
+                        )
+                    } else sourceUri
+                } catch (e: Exception) {
+                    android.util.Log.e("GalleryScreen", "URI partage ${photo.id}", e)
+                    null
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (uris.isEmpty()) {
+                    android.widget.Toast.makeText(
+                        context, "Impossible de partager les photos sélectionnées",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    return@withContext
+                }
+                try {
+                    val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/jpeg"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                        clipData = ClipData.newUri(context.contentResolver, "Photos", uris.first()).apply {
+                            uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                        }
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(
+                        Intent.createChooser(intent, "Partager ${uris.size} photo(s)")
+                    )
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(
+                        context, "Impossible de partager : ${e.message}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    // --- UI ---
+
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
+            modifier = Modifier.fillMaxSize().safeDrawingPadding()
         ) {
             CenterAlignedTopAppBar(
                 navigationIcon = {
-                    IconButton(
-                        onClick = onClose
-                    ) {
+                    IconButton(onClick = {
+                        if (selectionMode) selectedPhotoIds = emptySet() else onClose()
+                    }) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            "Retour"
+                            if (selectionMode) "Annuler la sélection" else "Retour"
                         )
                     }
                 },
                 title = {
-                    Text(
-                        projet.uppercase(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleLarge
-                    )
+                    if (selectionMode) {
+                        Text(
+                            "${selectedPhotoIds.size} sélectionnée${if (selectedPhotoIds.size > 1) "s" else ""}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    } else {
+                        Text(
+                            projet.uppercase(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            imagePickerLauncher.launch(arrayOf("image/*"))
+                    if (selectionMode) {
+                        IconButton(onClick = {
+                            selectedPhotoIds =
+                                if (allVisibleSelected) selectedPhotoIds - visibleIds
+                                else selectedPhotoIds + visibleIds
+                        }) {
+                            Icon(
+                                if (allVisibleSelected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                contentDescription = if (allVisibleSelected) "Tout désélectionner" else "Tout sélectionner"
+                            )
                         }
-                    ) {
-                        Icon(
-                            Icons.Default.Add,
-                            "Importer une photo"
-                        )
+                        IconButton(onClick = { showBatchEditDialog = true }) {
+                            Icon(Icons.Default.Edit, "Modifier la sélection")
+                        }
+                        IconButton(onClick = { shareMultiplePhotos() }) {
+                            Icon(Icons.Default.Share, "Partager la sélection")
+                        }
+                        IconButton(onClick = { showBatchDeleteConfirm = true }) {
+                            Icon(Icons.Default.Delete, "Supprimer la sélection")
+                        }
+                    } else {
+                        IconButton(onClick = { imagePickerLauncher.launch(arrayOf("image/*")) }) {
+                            Icon(Icons.Default.Add, "Importer une photo")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -255,79 +395,43 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
             )
 
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = 16.dp,
-                        vertical = 8.dp
-                    )
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = {
-                        viewModel.searchQuery.value = it
-                    },
+                    onValueChange = { viewModel.searchQuery.value = it },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(
-                            "Rechercher...",
-                            fontFamily = PlexMono
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            "Rechercher"
-                        )
-                    },
+                    placeholder = { Text("Rechercher...", fontFamily = PlexMono) },
+                    leadingIcon = { Icon(Icons.Default.Search, "Rechercher") },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    viewModel.searchQuery.value = ""
-                                }
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    "Effacer la recherche"
-                                )
+                            IconButton(onClick = { viewModel.searchQuery.value = "" }) {
+                                Icon(Icons.Default.Close, "Effacer la recherche")
                             }
                         }
                     },
                     singleLine = true,
                     shape = MaterialTheme.shapes.medium
                 )
-
-                Spacer(
-                    modifier = Modifier.height(8.dp)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SortButton(
                         "Date",
-                        sortOption == SortOption.DATE_ASC ||
-                                sortOption == SortOption.DATE_DESC,
+                        sortOption == SortOption.DATE_ASC || sortOption == SortOption.DATE_DESC,
                         sortStates.value["date"] ?: false,
                         { handleSortClick("date") },
                         Modifier.weight(1f)
                     )
-
                     SortButton(
                         "Séquence",
-                        sortOption == SortOption.SEQUENCE_ASC ||
-                                sortOption == SortOption.SEQUENCE_DESC,
+                        sortOption == SortOption.SEQUENCE_ASC || sortOption == SortOption.SEQUENCE_DESC,
                         sortStates.value["sequence"] ?: false,
                         { handleSortClick("sequence") },
                         Modifier.weight(1f)
                     )
-
                     SortButton(
                         "Décors",
-                        sortOption == SortOption.DECOR_ASC ||
-                                sortOption == SortOption.DECOR_DESC,
+                        sortOption == SortOption.DECOR_ASC || sortOption == SortOption.DECOR_DESC,
                         sortStates.value["decor"] ?: false,
                         { handleSortClick("decor") },
                         Modifier.weight(1f)
@@ -335,26 +439,18 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                 }
             }
 
-            Spacer(
-                modifier = Modifier.height(4.dp)
-            )
+            Spacer(Modifier.height(4.dp))
 
             val gridState = rememberLazyGridState()
 
             if (filteredSortedIndexedPhotos.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f)
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxSize().weight(1f).padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (snapshotPhotoList.isEmpty()) {
-                            "Aucune photo enregistrée pour ce projet."
-                        } else {
-                            "Aucune photo ne correspond à votre recherche."
-                        },
+                        if (snapshotPhotoList.isEmpty()) "Aucune photo enregistrée pour ce projet."
+                        else "Aucune photo ne correspond à votre recherche.",
                         fontFamily = PlexMono
                     )
                 }
@@ -367,19 +463,10 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(8.dp)
                 ) {
-                    groupedPhotos.forEach { (header, indexedPhotosInGroup) ->
-                        item(
-                            span = {
-                                GridItemSpan(maxLineSpan)
-                            }
-                        ) {
+                    groupedPhotos.forEach { [header, indexedPhotosInGroup] ->
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        top = 12.dp,
-                                        bottom = 4.dp
-                                    ),
+                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -389,94 +476,99 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                                     fontFamily = PlexMono,
                                     fontWeight = FontWeight.Bold
                                 )
-
-                                Spacer(
-                                    modifier = Modifier.width(8.dp)
-                                )
-
+                                Spacer(Modifier.width(8.dp))
                                 HorizontalDivider(
                                     modifier = Modifier.weight(1f),
                                     color = MaterialTheme.colorScheme.outlineVariant
                                 )
-
-                                Spacer(
-                                    modifier = Modifier.width(8.dp)
-                                )
-
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    if (indexedPhotosInGroup.size > 1) {
-                                        "${indexedPhotosInGroup.size} photos"
-                                    } else {
-                                        "1 photo"
-                                    },
+                                    if (indexedPhotosInGroup.size > 1) "${indexedPhotosInGroup.size} photos"
+                                    else "1 photo",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontFamily = PlexMono
                                 )
                             }
                         }
-
-                        items(
-                            indexedPhotosInGroup,
-                            key = { it.second.id }
-                        ) { pair ->
+                        items(indexedPhotosInGroup, key = { it.second.id }) { pair ->
                             PhotoCard(
-                                pair.second,
-                                sortOption
-                            ) {
-                                selectedPhotoId = pair.second.id
-                            }
+                                photo = pair.second,
+                                version = photoVersions[pair.second.id] ?: 0,
+                                sortOption = sortOption,
+                                isSelected = pair.second.id in selectedPhotoIds,
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedPhotoIds =
+                                            if (pair.second.id in selectedPhotoIds)
+                                                selectedPhotoIds - pair.second.id
+                                            else
+                                                selectedPhotoIds + pair.second.id
+                                    } else {
+                                        selectedPhotoId = pair.second.id
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedPhotoIds = if (!selectionMode) {
+                                        setOf(pair.second.id)
+                                    } else {
+                                        selectedPhotoIds + pair.second.id
+                                    }
+                                }
+                            )
                         }
                     }
                 }
             }
         }
 
+        // Fullscreen (inchangé, hors mode sélection)
         selectedPhotoId?.let { id ->
-            val startIndex =
-                snapshotPhotoList
-                    .indexOfFirst { it.id == id }
-                    .let {
-                        if (it >= 0) it else 0
-                    }
-
+            val startIndex = snapshotPhotoList.indexOfFirst { it.id == id }.let { if (it >= 0) it else 0 }
             if (snapshotPhotoList.isNotEmpty()) {
                 FullScreenImageDialog(
                     photos = snapshotPhotoList,
                     initialIndex = startIndex,
                     existingDecors = decorsExistants,
-
+                    versionFor = { photoVersions[it.id] ?: 0 },
                     onUpdatePhoto = { updatedPhoto ->
                         scope.launch(Dispatchers.IO) {
                             updatePhotoBanner(
-                                context,
-                                updatedPhoto.uri,
-                                updatedPhoto.projet,
-                                updatedPhoto.sequence,
-                                updatedPhoto.decor,
-                                updatedPhoto.date
+                                context, updatedPhoto.uri, updatedPhoto.projet,
+                                updatedPhoto.sequence, updatedPhoto.decor, updatedPhoto.date
                             )
-
                             photoDao.update(updatedPhoto)
+                            withContext(Dispatchers.Main) {
+                                bumpPhotoVersion(updatedPhoto.id)
+                            }
                         }
                     },
-
+                    onCropPhoto = { photo, quad, rotationSteps ->
+                        scope.launch(Dispatchers.IO) {
+                            val ok = cropPhotoWithPerspective(
+                                context, photo.uri, photo.projet,
+                                photo.sequence, photo.decor, photo.date,
+                                quad, rotationSteps
+                            )
+                            withContext(Dispatchers.Main) {
+                                if (ok) {
+                                    bumpPhotoVersion(photo.id)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context, "Échec du recadrage",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
                     onDeletePhoto = { photoToDelete ->
                         scope.launch(Dispatchers.IO) {
-                            deletePhotoFile(
-                                context,
-                                photoToDelete
-                            )
-
-                            photoDao.deletePhotos(
-                                listOf(photoToDelete)
-                            )
+                            deletePhotoFile(context, photoToDelete)
+                            photoDao.deletePhotos(listOf(photoToDelete))
                         }
                     },
-
-                    onDismiss = {
-                        selectedPhotoId = null
-                    }
+                    onDismiss = { selectedPhotoId = null }
                 )
             } else {
                 selectedPhotoId = null
@@ -484,81 +576,94 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
         }
     }
 
+    // --- Dialogues batch ---
+
+    if (showBatchEditDialog) {
+        BatchEditPhotoDialog(
+            count = selectedPhotoIds.size,
+            existingDecors = decorsExistants,
+            onConfirm = { newSeq, newDecor ->
+                showBatchEditDialog = false
+                applyBatchEdit(newSeq, newDecor)
+            },
+            onDismiss = { showBatchEditDialog = false }
+        )
+    }
+
+    if (showBatchDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = { Text("Supprimer les photos ?") },
+            text = {
+                Text(
+                    "Supprimer définitivement ${selectedPhotoIds.size} photo${if (selectedPhotoIds.size > 1) "s" else ""} ? " +
+                            "Les fichiers image seront également supprimés. Cette action est irréversible."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBatchDeleteConfirm = false
+                    applyBatchDelete()
+                }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("Annuler") }
+            }
+        )
+    }
+
+    batchProgress?.let { [current, total] ->
+        AlertDialog(
+            onDismissRequest = { /* non annulable */ },
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            ),
+            title = { Text("Mise à jour en cours", fontFamily = BarlowCondensed, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("$current / $total photo${if (total > 1) "s" else ""}", fontFamily = PlexMono)
+                    LinearProgressIndicator(
+                        progress = { current.toFloat() / total.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    // Dialogue import (inchangé)
     if (showImportDialog && importedSourceUri != null) {
         EditPhotoDialog(
-            photo = PhotoEntity(
-                uri = importedSourceUri.toString(),
-                projet = projet,
-                sequence = "",
-                decor = "",
-                date = ""
-            ),
+            photo = PhotoEntity(uri = importedSourceUri.toString(), projet = projet, sequence = "", decor = "", date = ""),
             existingDecors = decorsExistants,
             title = "Importer la photo",
-
             onConfirm = { sequence, decor ->
                 showImportDialog = false
-
                 val source = importedSourceUri
                 importedSourceUri = null
-
                 if (source != null) {
                     scope.launch(Dispatchers.IO) {
                         try {
-                            val (uriString, date) =
-                                importAndProcessPhoto(
-                                    context,
-                                    source,
-                                    projet,
-                                    sequence,
-                                    decor
-                                )
-
-                            photoDao.insert(
-                                PhotoEntity(
-                                    uri = uriString,
-                                    projet = projet,
-                                    sequence = sequence,
-                                    decor = decor,
-                                    date = date
-                                )
-                            )
+                            val [uriString, date] = importAndProcessPhoto(context, source, projet, sequence, decor)
+                            photoDao.insert(PhotoEntity(uri = uriString, projet = projet, sequence = sequence, decor = decor, date = date))
                         } catch (e: Exception) {
-                            importError =
-                                e.message
-                                    ?: "Impossible d'importer la photo"
+                            importError = e.message ?: "Impossible d'importer la photo"
                         }
                     }
                 }
             },
-
-            onDismiss = {
-                showImportDialog = false
-                importedSourceUri = null
-            }
+            onDismiss = { showImportDialog = false; importedSourceUri = null }
         )
     }
 
     importError?.let { message ->
         AlertDialog(
-            onDismissRequest = {
-                importError = null
-            },
-            title = {
-                Text("Import impossible")
-            },
-            text = {
-                Text(message)
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        importError = null
-                    }
-                ) {
-                    Text("OK")
-                }
-            }
+            onDismissRequest = { importError = null },
+            title = { Text("Import impossible") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { importError = null }) { Text("OK") } }
         )
     }
 }
@@ -571,54 +676,19 @@ private fun SortButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor =
-        if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        }
+    val containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    val contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
 
-    val contentColor =
-        if (isActive) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        }
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = containerColor,
-        contentColor = contentColor
-    ) {
+    Surface(onClick = onClick, modifier = modifier, shape = MaterialTheme.shapes.small, color = containerColor, contentColor = contentColor) {
         Row(
-            modifier = Modifier.padding(
-                vertical = 6.dp,
-                horizontal = 4.dp
-            ),
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                label.uppercase(),
-                style = MaterialTheme.typography.labelMedium,
-                fontFamily = PlexMono,
-                color = contentColor,
-                maxLines = 1
-            )
-
+            Text(label.uppercase(), style = MaterialTheme.typography.labelMedium, fontFamily = PlexMono, color = contentColor, maxLines = 1)
             Icon(
-                if (isAscending) {
-                    Icons.Default.ArrowDropUp
-                } else {
-                    Icons.Default.ArrowDropDown
-                },
-                if (isAscending) {
-                    "Croissant"
-                } else {
-                    "Décroissant"
-                },
+                if (isAscending) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
+                if (isAscending) "Croissant" else "Décroissant",
                 tint = contentColor
             )
         }
@@ -628,127 +698,129 @@ private fun SortButton(
 @Composable
 private fun PhotoCard(
     photo: PhotoEntity,
+    version: Int,
     sortOption: SortOption,
-    onClick: () -> Unit
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val cardHeight = 190.dp
     val bannerHeight = 28.dp
 
-    Card(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription =
-                    "Photo ${photo.sequence} ${photo.decor}"
-            },
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 4.dp
-        ),
-        colors = CardDefaults.cardColors(
-            containerColor =
-                MaterialTheme.colorScheme.surfaceVariant
-        ),
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            AsyncImage(
-                model = ImageRequest.Builder(
-                    LocalContext.current
-                )
-                    .data(photo.uri)
-                    .size(300)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "Raccord ${photo.sequence}",
-                error = rememberVectorPainter(Icons.Default.BrokenImage),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(cardHeight - bannerHeight)
-                    .clipToBounds(),
-                contentScale = ContentScale.Crop
+            .then(
+                if (isSelected) {
+                    Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
+                } else Modifier
             )
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxSize()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .semantics {
+                    contentDescription = "Photo ${photo.sequence} ${photo.decor}" +
+                            if (isSelected) " (sélectionnée)" else ""
+                },
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(photo.uri)
+                        .size(300)
+                        .crossfade(true)
+                        .memoryCacheKey("${photo.uri}#v$version")
+                        .diskCacheKey("${photo.uri}#v$version")
+                        .build(),
+                    contentDescription = "Raccord ${photo.sequence}",
+                    error = rememberVectorPainter(Icons.Default.BrokenImage),
+                    modifier = Modifier.fillMaxWidth().height(cardHeight - bannerHeight).clipToBounds(),
+                    contentScale = ContentScale.Crop
+                )
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(bannerHeight)
-                    .background(
-                        MaterialTheme.colorScheme.primaryContainer // <-- Remplacé ici
-                    )
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                when (sortOption) {
-                    SortOption.DATE_DESC,
-                    SortOption.DATE_ASC -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement =
-                                Arrangement.SpaceBetween,
-                            verticalAlignment =
-                                Alignment.CenterVertically
-                        ) {
+                // Badge sélection en haut à droite
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(26.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(bannerHeight)
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (sortOption) {
+                        SortOption.DATE_DESC, SortOption.DATE_ASC -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Seq : ${photo.sequence}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = BarlowCondensed,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    photo.decor,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = BarlowCondensed,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                            }
+                        }
+                        SortOption.SEQUENCE_ASC, SortOption.SEQUENCE_DESC -> {
+                            Text(
+                                "Décor : ${photo.decor}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = BarlowCondensed,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        SortOption.DECOR_ASC, SortOption.DECOR_DESC -> {
                             Text(
                                 "Seq : ${photo.sequence}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = BarlowCondensed,
-                                color =
-                                    MaterialTheme.colorScheme
-                                        .onPrimaryContainer, // <-- Remplacé ici
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Text(
-                                photo.decor,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = BarlowCondensed,
-                                color =
-                                    MaterialTheme.colorScheme
-                                        .onPrimaryContainer, // <-- Remplacé ici
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.padding(
-                                    start = 4.dp
-                                )
+                                textAlign = TextAlign.Center
                             )
                         }
-                    }
-
-                    SortOption.SEQUENCE_ASC,
-                    SortOption.SEQUENCE_DESC -> {
-                        Text(
-                            "Décor : ${photo.decor}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = BarlowCondensed,
-                            color =
-                                MaterialTheme.colorScheme
-                                    .onPrimaryContainer, // <-- Remplacé ici
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    SortOption.DECOR_ASC,
-                    SortOption.DECOR_DESC -> {
-                        Text(
-                            "Seq : ${photo.sequence}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = BarlowCondensed,
-                            color =
-                                MaterialTheme.colorScheme
-                                    .onPrimaryContainer, // <-- Remplacé ici
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
                     }
                 }
             }
@@ -757,51 +829,105 @@ private fun PhotoCard(
 }
 
 @Composable
+private fun BatchEditPhotoDialog(
+    count: Int,
+    existingDecors: List<String>,
+    onConfirm: (newSequence: String?, newDecor: String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var sequence by remember { mutableStateOf("") }
+    var decor by remember { mutableStateOf("") }
+
+    val filteredDecors = remember(decor, existingDecors) {
+        if (decor.isBlank()) existingDecors.take(8)
+        else existingDecors.filter { it.contains(decor, ignoreCase = true) }.take(8)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                "Modifier $count photo${if (count > 1) "s" else ""}",
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Laissez un champ vide pour ne pas modifier cette valeur.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = PlexMono
+                )
+                OutlinedTextField(
+                    value = sequence,
+                    onValueChange = { sequence = it },
+                    label = { Text("Séquence (optionnel)", fontFamily = PlexMono) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = decor,
+                    onValueChange = { decor = it },
+                    label = { Text("Décor (optionnel)", fontFamily = PlexMono) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (filteredDecors.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(filteredDecors) { item ->
+                            SuggestionChip(
+                                onClick = { decor = item },
+                                label = { Text(item, fontFamily = PlexMono) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        sequence.takeIf { it.isNotBlank() },
+                        decor.takeIf { it.isNotBlank() }
+                    )
+                },
+                enabled = sequence.isNotBlank() || decor.isNotBlank()
+            ) { Text("Appliquer", fontFamily = PlexMono) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annuler") }
+        }
+    )
+}
+
+// --- Composables inchangés (fullscreen, édition unitaire, zoom) ---
+
+@Composable
 private fun FullScreenImageDialog(
     photos: List<PhotoEntity>,
     initialIndex: Int,
     existingDecors: List<String>,
+    versionFor: (PhotoEntity) -> Int,
     onUpdatePhoto: (PhotoEntity) -> Unit,
+    onCropPhoto: (PhotoEntity, CropQuad, Int) -> Unit,
     onDeletePhoto: (PhotoEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { photos.size })
+    var isZoomedIn by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showCropDialog by remember { mutableStateOf(false) }
 
-    val pagerState = rememberPagerState(
-        initialPage = initialIndex,
-        pageCount = { photos.size }
-    )
+    LaunchedEffect(photos.size) { if (photos.isEmpty()) onDismiss() }
 
-    var isZoomedIn by remember {
-        mutableStateOf(false)
-    }
-
-    var showEditDialog by remember {
-        mutableStateOf(false)
-    }
-
-    LaunchedEffect(photos.size) {
-        if (photos.isEmpty()) {
-            onDismiss()
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-        ) {
-            /*
-             * Le pager utilise snapshotPhotoList, qui est construit à partir
-             * de filteredSortedIndexedPhotos. Il respecte donc toujours
-             * l'ordre de tri choisi dans la galerie.
-             */
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !isZoomedIn,
@@ -810,149 +936,50 @@ private fun FullScreenImageDialog(
                 if (page < photos.size) {
                     ZoomableImage(
                         photo = photos[page],
-                        isCurrentPage =
-                            page == pagerState.currentPage,
-                        onZoomChanged = { zoomed ->
-                            if (page == pagerState.currentPage) {
-                                isZoomedIn = zoomed
-                            }
-                        }
+                        version = versionFor(photos[page]),
+                        isCurrentPage = page == pagerState.currentPage,
+                        onZoomChanged = { zoomed -> if (page == pagerState.currentPage) isZoomedIn = zoomed }
                     )
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-                    .safeDrawingPadding()
-            ) {
-                var fabExpanded by remember {
-                    mutableStateOf(false)
-                }
-
+            Box(modifier = Modifier.fillMaxSize().padding(16.dp).safeDrawingPadding()) {
+                var fabExpanded by remember { mutableStateOf(false) }
                 if (fabExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable {
-                                fabExpanded = false
-                            }
-                    )
+                    Box(modifier = Modifier.fillMaxSize().clickable { fabExpanded = false })
                 }
 
                 FloatingActionButton(
                     onClick = onDismiss,
-                    containerColor =
-                        MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor =
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(
-                        Alignment.TopStart
-                    )
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        "Fermer"
-                    )
-                }
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.TopStart)
+                ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Fermer") }
 
-                Box(
-                    modifier = Modifier.align(
-                        Alignment.TopEnd
-                    ),
-                    contentAlignment = Alignment.TopEnd
-                ) {
-                    Column(
-                        horizontalAlignment =
-                            Alignment.End,
-                        verticalArrangement =
-                            Arrangement.spacedBy(12.dp)
-                    ) {
+                Box(modifier = Modifier.align(Alignment.TopEnd), contentAlignment = Alignment.TopEnd) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         FloatingActionButton(
-                            onClick = {
-                                fabExpanded = !fabExpanded
-                            },
-                            containerColor =
-                                MaterialTheme.colorScheme
-                                    .primaryContainer,
-                            contentColor =
-                                MaterialTheme.colorScheme
-                                    .onPrimaryContainer
+                            onClick = { fabExpanded = !fabExpanded },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         ) {
-                            Icon(
-                                if (fabExpanded) {
-                                    Icons.Default.Close
-                                } else {
-                                    Icons.Default.MoreVert
-                                },
-                                "Menu"
-                            )
+                            Icon(if (fabExpanded) Icons.Default.Close else Icons.Default.MoreVert, "Menu")
                         }
-
                         AnimatedVisibility(
                             visible = fabExpanded,
-                            enter = fadeIn() +
-                                    expandVertically(
-                                        expandFrom =
-                                            Alignment.Top
-                                    ),
-                            exit = fadeOut() +
-                                    shrinkVertically(
-                                        shrinkTowards =
-                                            Alignment.Top
-                                    )
+                            enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
+                            exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top)
                         ) {
-                            Column(
-                                horizontalAlignment =
-                                    Alignment.End,
-                                verticalArrangement =
-                                    Arrangement.spacedBy(8.dp)
-                            ) {
-                                FabMenuItem(
-                                    "Éditer",
-                                    Icons.Default.Edit,
-                                    false
-                                ) {
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FabMenuItem("Recadrer", Icons.Default.Crop, false) { fabExpanded = false; showCropDialog = true }
+                                FabMenuItem("Éditer", Icons.Default.Edit, false) { fabExpanded = false; showEditDialog = true }
+                                FabMenuItem("Partager", Icons.Default.Share, false) {
                                     fabExpanded = false
-                                    showEditDialog = true
+                                    if (pagerState.currentPage < photos.size) sharePhoto(context, photos[pagerState.currentPage])
                                 }
-
-                                FabMenuItem(
-                                    "Partager",
-                                    Icons.Default.Share,
-                                    false
-                                ) {
+                                FabMenuItem("Supprimer", Icons.Default.Delete, true) {
                                     fabExpanded = false
-
-                                    if (pagerState.currentPage <
-                                        photos.size
-                                    ) {
-                                        sharePhoto(
-                                            context,
-                                            photos[
-                                                pagerState.currentPage
-                                            ]
-                                        )
-                                    }
-                                }
-
-                                FabMenuItem(
-                                    "Supprimer",
-                                    Icons.Default.Delete,
-                                    true
-                                ) {
-                                    fabExpanded = false
-
-                                    if (pagerState.currentPage <
-                                        photos.size
-                                    ) {
-                                        onDeletePhoto(
-                                            photos[
-                                                pagerState.currentPage
-                                            ]
-                                        )
-                                    }
+                                    if (pagerState.currentPage < photos.size) onDeletePhoto(photos[pagerState.currentPage])
                                 }
                             }
                         }
@@ -962,86 +989,56 @@ private fun FullScreenImageDialog(
         }
     }
 
-    if (
-        showEditDialog &&
-        pagerState.currentPage < photos.size
-    ) {
-        val currentPhoto =
-            photos[pagerState.currentPage]
+    if (showCropDialog && pagerState.currentPage < photos.size) {
+        val currentPhoto = photos[pagerState.currentPage]
+        PerspectiveCropDialog(
+            photo = currentPhoto,
+            onApply = { quad, rotationSteps ->
+                showCropDialog = false
+                onCropPhoto(currentPhoto, quad, rotationSteps)
+            },
+            onDismiss = { showCropDialog = false }
+        )
+    }
 
+
+    if (showEditDialog && pagerState.currentPage < photos.size) {
+        val currentPhoto = photos[pagerState.currentPage]
         EditPhotoDialog(
             photo = currentPhoto,
             existingDecors = existingDecors,
-
             onConfirm = { newSeq, newDecor ->
                 showEditDialog = false
-
-                onUpdatePhoto(
-                    currentPhoto.copy(
-                        sequence = newSeq,
-                        decor = newDecor
-                    )
-                )
+                onUpdatePhoto(currentPhoto.copy(sequence = newSeq, decor = newDecor))
             },
-
-            onDismiss = {
-                showEditDialog = false
-            }
+            onDismiss = { showEditDialog = false }
         )
     }
 }
 
-private fun sharePhoto(
-    context: android.content.Context,
-    photo: PhotoEntity
-) {
+private fun sharePhoto(context: android.content.Context, photo: PhotoEntity) {
     try {
         val sourceUri = photo.uri.toUri()
-
-        val shareUri =
-            if (sourceUri.scheme == "file") {
-                FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    File(sourceUri.path!!)
-                )
-            } else {
-                sourceUri
-            }
+        val shareUri = if (sourceUri.scheme == "file") {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(sourceUri.path!!))
+        } else sourceUri
 
         context.startActivity(
             Intent.createChooser(
                 Intent(Intent.ACTION_SEND).apply {
                     type = "image/jpeg"
-
-                    putExtra(
-                        Intent.EXTRA_STREAM,
-                        shareUri
-                    )
-
-                    clipData =
-                        android.content.ClipData.newRawUri(
-                            "PhotoRaccord",
-                            shareUri
-                        )
-
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    clipData = ClipData.newRawUri("PhotoRaccord", shareUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 },
                 "Partager"
             )
         )
     } catch (e: Exception) {
-        android.widget.Toast.makeText(
-            context,
-            "Impossible de partager cette photo : ${e.message}",
-            android.widget.Toast.LENGTH_LONG
-        ).show()
+        android.widget.Toast.makeText(context, "Impossible de partager cette photo : ${e.message}", android.widget.Toast.LENGTH_LONG).show()
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditPhotoDialog(
     photo: PhotoEntity,
@@ -1050,126 +1047,49 @@ private fun EditPhotoDialog(
     onConfirm: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var sequence by remember {
-        mutableStateOf(photo.sequence)
-    }
+    var sequence by remember { mutableStateOf(photo.sequence) }
+    var decor by remember { mutableStateOf(photo.decor) }
 
-    var decor by remember {
-        mutableStateOf(photo.decor)
+    val filteredDecors = remember(decor, existingDecors) {
+        if (decor.isBlank()) existingDecors.take(8)
+        else existingDecors.filter { it.contains(decor, ignoreCase = true) }.take(8)
     }
-
-    // Suggestions filtrées affichées sous forme de chips, directement dans le contenu du
-    // dialogue : pas de popup superposé, donc pas de risque de recouvrir le champ ou de
-    // faire perdre le focus (et donc fermer le clavier) comme avec l'ancien dropdown.
-    val filteredDecors =
-        remember(
-            decor,
-            existingDecors
-        ) {
-            if (decor.isBlank()) existingDecors.take(8)
-            else existingDecors.filter {
-                it.contains(
-                    decor,
-                    ignoreCase = true
-                )
-            }.take(8)
-        }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-
-        title = {
-            Text(
-                title,
-                fontFamily = BarlowCondensed,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-
+        title = { Text(title, fontFamily = BarlowCondensed, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(
-                verticalArrangement =
-                    Arrangement.spacedBy(12.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = sequence,
-                    onValueChange = {
-                        sequence = it
-                    },
-                    label = {
-                        Text(
-                            "Séquence",
-                            fontFamily = PlexMono
-                        )
-                    },
+                    onValueChange = { sequence = it },
+                    label = { Text("Séquence", fontFamily = PlexMono) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-
                 OutlinedTextField(
                     value = decor,
-                    onValueChange = {
-                        decor = it
-                    },
-                    label = {
-                        Text(
-                            "Décor",
-                            fontFamily = PlexMono
-                        )
-                    },
+                    onValueChange = { decor = it },
+                    label = { Text("Décor", fontFamily = PlexMono) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-
                 if (filteredDecors.isNotEmpty()) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         items(filteredDecors) { item ->
-                            SuggestionChip(
-                                onClick = {
-                                    decor = item
-                                },
-                                label = {
-                                    Text(
-                                        item,
-                                        fontFamily = PlexMono
-                                    )
-                                }
-                            )
+                            SuggestionChip(onClick = { decor = item }, label = { Text(item, fontFamily = PlexMono) })
                         }
                     }
                 }
             }
         },
-
         confirmButton = {
             TextButton(
-                onClick = {
-                    onConfirm(
-                        sequence,
-                        decor
-                    )
-                },
-                enabled =
-                    sequence.isNotBlank() &&
-                            decor.isNotBlank()
-            ) {
-                Text(
-                    "Enregistrer",
-                    fontFamily = PlexMono
-                )
-            }
+                onClick = { onConfirm(sequence, decor) },
+                enabled = sequence.isNotBlank() && decor.isNotBlank()
+            ) { Text("Enregistrer", fontFamily = PlexMono) }
         },
-
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss
-            ) {
-                Text("Annuler")
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
     )
 }
 
@@ -1183,223 +1103,83 @@ private fun FabMenuItem(
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
-        color =
-            if (destructive) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        contentColor =
-            if (destructive) {
-                MaterialTheme.colorScheme.onErrorContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+        color = if (destructive) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (destructive) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         shadowElevation = 4.dp
     ) {
         Row(
-            Modifier.padding(
-                horizontal = 16.dp,
-                vertical = 10.dp
-            ),
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             Arrangement.spacedBy(8.dp),
             Alignment.CenterVertically
         ) {
-            Text(
-                label,
-                fontFamily = PlexMono
-            )
-
-            Icon(
-                icon,
-                contentDescription = label
-            )
+            Text(label, fontFamily = PlexMono)
+            Icon(icon, contentDescription = label)
         }
     }
 }
 
-/**
- * Affichage d'une photo avec zoom et déplacement.
- *
- * Important :
- *
- * - À 1x avec un seul doigt, nous ne consommons PAS le geste.
- *   Le HorizontalPager peut donc gérer le swipe gauche/droite.
- *
- * - Avec deux doigts, nous consommons le geste afin de gérer le pinch zoom.
- *
- * - Lorsque l'image est déjà zoomée, un doigt peut déplacer l'image.
- *
- * Cette séparation est nécessaire car detectTransformGestures()
- * consomme les événements tactiles même lorsqu'il n'y a pas réellement
- * de zoom, ce qui empêchait le HorizontalPager de recevoir le swipe.
- */
 @Composable
 private fun ZoomableImage(
     photo: PhotoEntity,
+    version: Int,
     isCurrentPage: Boolean,
     onZoomChanged: (Boolean) -> Unit
 ) {
-    var scale by remember(photo.uri) {
-        mutableFloatStateOf(1f)
-    }
+    var scale by remember(photo.uri) { mutableFloatStateOf(1f) }
+    var offset by remember(photo.uri) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember(photo.uri) { mutableStateOf(IntSize.Zero) }
 
-    var offset by remember(photo.uri) {
-        mutableStateOf(Offset.Zero)
-    }
-
-    var containerSize by remember(photo.uri) {
-        mutableStateOf(IntSize.Zero)
-    }
-
-    LaunchedEffect(scale) {
-        onZoomChanged(scale > 1f)
-    }
+    LaunchedEffect(scale) { onZoomChanged(scale > 1f) }
 
     AsyncImage(
-        model = ImageRequest.Builder(
-            LocalContext.current
-        )
+        model = ImageRequest.Builder(LocalContext.current)
             .data(photo.uri)
             .size(coil.size.Size.ORIGINAL)
+            .memoryCacheKey("${photo.uri}#v$version")
+            .diskCacheKey("${photo.uri}#v$version")
             .build(),
-
         contentDescription = null,
-
         error = rememberVectorPainter(Icons.Default.BrokenImage),
-
         contentScale = ContentScale.Fit,
-
         modifier = Modifier
             .fillMaxSize()
-
-            .onSizeChanged {
-                containerSize = it
-            }
-
-            /*
-             * Double-tap :
-             *
-             * 1x -> 2.5x
-             * zoomé -> 1x
-             */
+            .onSizeChanged { containerSize = it }
             .pointerInput(isCurrentPage) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
-                        }
+                detectTapGestures(onDoubleTap = {
+                    if (scale > 1f) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    } else {
+                        scale = 2.5f
                     }
-                )
+                })
             }
-
-            /*
-             * Gestion personnalisée des gestes.
-             *
-             * Nous ne consommons PAS le premier doigt lorsqu'on est à 1x.
-             * Le HorizontalPager peut donc recevoir son mouvement horizontal.
-             *
-             * Dès qu'un deuxième doigt est présent, nous prenons le contrôle
-             * pour gérer le zoom.
-             *
-             * Lorsque scale > 1, nous prenons également le contrôle avec
-             * un doigt pour permettre le déplacement de l'image.
-             */
             .pointerInput(isCurrentPage) {
                 awaitEachGesture {
-                    awaitFirstDown(
-                        requireUnconsumed = false
-                    )
-
+                    awaitFirstDown(requireUnconsumed = false)
                     do {
                         val event = awaitPointerEvent()
-
-                        val pressedPointers =
-                            event.changes.count {
-                                it.pressed
-                            }
-
-                        /*
-                         * À 1x avec un seul doigt :
-                         *
-                         * Ne rien consommer.
-                         *
-                         * Cela permet au HorizontalPager de traiter
-                         * le swipe horizontal.
-                         */
-                        if (
-                            scale <= 1f &&
-                            pressedPointers < 2
-                        ) {
-                            continue
-                        }
-
-                        /*
-                         * À partir de deux doigts ou lorsque l'image
-                         * est déjà zoomée, on prend le contrôle.
-                         */
-                        val zoom =
-                            event.calculateZoom()
-
-                        val pan =
-                            event.calculatePan()
-
-                        scale =
-                            (scale * zoom)
-                                .coerceIn(
-                                    1f,
-                                    15f
-                                )
-
+                        val pressedPointers = event.changes.count { it.pressed }
+                        if (scale <= 1f && pressedPointers < 2) continue
+                        val zoom = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        scale = (scale * zoom).coerceIn(1f, 15f)
                         if (scale <= 1f) {
                             scale = 1f
                             offset = Offset.Zero
                         } else {
-                            val maxX =
-                                (
-                                        containerSize.width *
-                                                (scale - 1f)
-                                        ) / 2f
-
-                            val maxY =
-                                (
-                                        containerSize.height *
-                                                (scale - 1f)
-                                        ) / 2f
-
+                            val maxX = (containerSize.width * (scale - 1f)) / 2f
+                            val maxY = (containerSize.height * (scale - 1f)) / 2f
                             offset += pan
-
                             offset = Offset(
-                                offset.x.coerceIn(
-                                    -maxX,
-                                    maxX
-                                ),
-                                offset.y.coerceIn(
-                                    -maxY,
-                                    maxY
-                                )
+                                offset.x.coerceIn(-maxX, maxX),
+                                offset.y.coerceIn(-maxY, maxY)
                             )
                         }
-
-                        /*
-                         * Une fois le geste pris en charge par
-                         * ZoomableImage, on consomme les changements.
-                         */
-                        event.changes.forEach {
-                            it.consume()
-                        }
-
-                    } while (
-                        event.changes.any {
-                            it.pressed
-                        }
-                    )
+                        event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
                 }
             }
-
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale

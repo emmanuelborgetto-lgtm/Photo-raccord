@@ -1,3 +1,7 @@
+@file:Suppress(
+    "UnstableApiUsage"
+)
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -8,6 +12,7 @@ android {
     namespace = "com.props.photo_raccord"
     compileSdk {
         version = release(37) {
+            minorApiLevel = 1   // 37.1 : le minimum exigé ; mets 2 si tu as installé 37.2
         }
     }
 
@@ -18,7 +23,7 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Récupération compatible avec le Configuration Cache de Gradle
+        // Récupération compatible avec la Configuration Cache de Gradle
         val gitCommitCount = providers.exec {
             commandLine("git", "rev-list", "--count", "HEAD")
         }.standardOutput.asText.map { it.trim().toIntOrNull() ?: 1 }.getOrElse(1)
@@ -48,6 +53,7 @@ android {
     buildFeatures {
         compose = true
     }
+    buildToolsVersion = "36.0.0"
 }
 
 // Renomme l'APK généré : Photo-raccord-v<version>-<debug|release>.apk
