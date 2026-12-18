@@ -68,13 +68,20 @@ import com.props.photo_raccord.AppDatabase
 import com.props.photo_raccord.utils.takeAndProcessPhoto
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 
 // Rouge fixe (indépendant de la palette) : l'alerte flash doit rester reconnaissable quel que soit le thème.
 private val FlashWarningRed = Color(0xFFD32F2F)
 
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
-fun CameraScreen(projet: String, sequence: String, decor: String, onClose: () -> Unit) {
+fun CameraScreen(
+    projet: String, sequence: String, decor: String,
+    prise: Int?,
+    onPriseChange: (Int?) -> Unit,
+    onClose: () -> Unit
+) {
     val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
     // Message + identifiant unique : deux messages identiques à la suite ("Sauvegardée dans X")
     // doivent chacun relancer l'affichage. Avec la seule chaîne, l'état ne changeait pas et le
@@ -88,7 +95,7 @@ fun CameraScreen(projet: String, sequence: String, decor: String, onClose: () ->
     Box(modifier = Modifier.fillMaxSize()) {
         if (cameraPermissionState.status.isGranted) {
             CameraPreview(
-                projet, sequence, decor, onClose,
+                projet, sequence, decor, prise, onPriseChange, onClose,
                 onShutter = { pendingSaves++ },
                 onPhotoSaved = { pendingSaves = (pendingSaves - 1).coerceAtLeast(0); notification = it to System.nanoTime() }
             )
@@ -113,7 +120,14 @@ fun CameraScreen(projet: String, sequence: String, decor: String, onClose: () ->
 }
 
 @Composable
-fun CameraPreview(projet: String, sequence: String, decor: String, onClose: () -> Unit, onShutter: () -> Unit, onPhotoSaved: (String) -> Unit) {
+fun CameraPreview(
+    projet: String, sequence: String, decor: String,
+    prise: Int?,
+    onPriseChange: (Int?) -> Unit,
+    onClose: () -> Unit,
+    onShutter: () -> Unit,
+    onPhotoSaved: (String) -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
@@ -141,7 +155,7 @@ fun CameraPreview(projet: String, sequence: String, decor: String, onClose: () -
     // pour confirmer visuellement la prise de vue (en plus de la notification).
     fun onShutterClick() {
         onShutter()
-        takeAndProcessPhoto(context, imageCapture, photoDao, projet, sequence, decor, onPhotoSaved)
+        takeAndProcessPhoto(context, imageCapture, photoDao, projet, sequence, decor, prise, onPhotoSaved)
         coroutineScope.launch {
             shutterAlpha.snapTo(1f)
             shutterAlpha.animateTo(0f, tween(durationMillis = 200))
@@ -208,6 +222,47 @@ fun CameraPreview(projet: String, sequence: String, decor: String, onClose: () -
                     color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
+            }
+            // Contrôle de la prise : boutons + et − pour incrémenter/décrémenter manuellement.
+// − depuis 1 efface la prise (retour à null), + depuis null la met à 1.
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = Color.Black.copy(alpha = 0.55f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            onPriseChange(if (prise == null || prise <= 1) null else prise - 1)
+                        },
+                        modifier = Modifier.size(40.dp),
+                        enabled = prise != null
+                    ) {
+                        Icon(
+                            Icons.Default.Remove,
+                            contentDescription = "Décrémenter la prise",
+                            tint = if (prise != null) Color.White else Color.White.copy(alpha = 0.35f)
+                        )
+                    }
+                    Text(
+                        text = "Prise : ${prise?.toString() ?: "—"}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    IconButton(
+                        onClick = { onPriseChange((prise ?: 0) + 1) },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Incrémenter la prise",
+                            tint = Color.White
+                        )
+                    }
+                }
             }
             // Alerte rouge dès que le flash peut se déclencher (ON, ou AUTO qui peut aussi partir)
             if (flashMode != ImageCapture.FLASH_MODE_OFF) {

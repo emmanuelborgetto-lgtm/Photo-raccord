@@ -76,6 +76,7 @@ fun AppNavigation(onThemeChanged: (String) -> Unit) {
     var projet by remember { mutableStateOf(prefs.getString("last_projet", "") ?: "") }
     var sequence by remember { mutableStateOf("") }
     var decor by remember { mutableStateOf("") }
+    var prise by remember { mutableStateOf<Int?>(null) }
     var currentScreen by remember { mutableStateOf(if (projet.isNotBlank()) Screen.SESSION else Screen.PROJECT) }
 
     if (currentScreen != Screen.PROJECT) {
@@ -118,8 +119,10 @@ fun AppNavigation(onThemeChanged: (String) -> Unit) {
             projet = projet,
             sequence = sequence,
             decor = decor,
+            prise = prise,
             onSequenceChange = { sequence = it },
             onDecorChange = { decor = it },
+            onPriseChange = { prise = it },
             onStartCamera = { currentScreen = Screen.CAMERA },
             onOpenGallery = { currentScreen = Screen.GALLERY },
             onBackToProjects = { currentScreen = Screen.PROJECT },
@@ -129,6 +132,8 @@ fun AppNavigation(onThemeChanged: (String) -> Unit) {
             projet = projet,
             sequence = sequence,
             decor = decor,
+            prise = prise,
+            onPriseChange = { prise = it },
             onClose = { currentScreen = Screen.SESSION }
         )
         Screen.GALLERY -> GalleryScreen(

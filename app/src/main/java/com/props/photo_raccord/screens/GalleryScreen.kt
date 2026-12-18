@@ -136,6 +136,19 @@ import java.io.File
 import androidx.compose.material.icons.filled.Crop
 import com.props.photo_raccord.utils.CropQuad
 import com.props.photo_raccord.utils.cropPhotoWithPerspective
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.props.photo_raccord.utils.formatTagsForDisplay
+import com.props.photo_raccord.utils.parseStoredTags
+import com.props.photo_raccord.utils.parseTags
+import com.props.photo_raccord.utils.serializeTags
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.ui.draw.rotate
+import com.props.photo_raccord.utils.stripAccents
 
 @Composable
 fun GalleryScreen(projet: String, onClose: () -> Unit) {
@@ -174,6 +187,22 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
     var showBatchEditDialog by remember { mutableStateOf(false) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    // Groupes repliés (clé = chaîne d'en-tête telle qu'exposée par groupedPhotosWithIndex).
+    // Pur état d'UI : non persisté, perdu en quittant l'écran galerie.
+    var collapsedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastSearchQuery by remember { mutableStateOf("") }
+
+    // On déplie automatiquement tous les groupes quand l'utilisateur commence une nouvelle
+    // recherche (transition vide → non vide). Si l'utilisateur replie un groupe manuellement
+    // pendant une recherche en cours, on respecte son choix : pas de redéploiement à chaque
+    // frappe.
+    LaunchedEffect(searchQuery) {
+        if (lastSearchQuery.isBlank() && searchQuery.isNotBlank()) {
+            collapsedGroups = emptySet()
+        }
+        lastSearchQuery = searchQuery
+    }
 
     val selectionMode = selectedPhotoIds.isNotEmpty()
     val visibleIds = remember(filteredSortedIndexedPhotos) {
@@ -235,7 +264,8 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                     if (updated != photo) {
                         updatePhotoBanner(
                             context, updated.uri, updated.projet,
-                            updated.sequence, updated.decor, updated.date
+                            updated.sequence, updated.decor, updated.date,
+                            updated.prise
                         )
                         updatedPhotos.add(updated)
                     }
@@ -464,11 +494,43 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                     contentPadding = PaddingValues(8.dp)
                 ) {
                     groupedPhotos.forEach { [header, indexedPhotosInGroup] ->
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        val isCollapsed = header in collapsedGroups
+                        val selectionCountInGroup = if (isCollapsed) {
+                            indexedPhotosInGroup.count { it.second.id in selectedPhotoIds }
+                        } else 0
+
+                        item(
+                            key = "header_$header",
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                            // Rotation animée du chevron : 0° déplié, −90° replié (pointe vers la droite)
+                            val chevronRotation by animateFloatAsState(
+                                targetValue = if (isCollapsed) -90f else 0f,
+                                animationSpec = tween(durationMillis = 200),
+                                label = "chevronRotation"
+                            )
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        collapsedGroups = if (isCollapsed) {
+                                            collapsedGroups - header
+                                        } else {
+                                            collapsedGroups + header
+                                        }
+                                    }
+                                    .padding(top = 12.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (isCollapsed) "Déplier $header" else "Replier $header",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .rotate(chevronRotation)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 Text(
                                     header,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -482,6 +544,23 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                                     color = MaterialTheme.colorScheme.outlineVariant
                                 )
                                 Spacer(Modifier.width(8.dp))
+                                // Pastille de sélection sur en-tête replié : informe que des
+                                // photos sélectionnées sont cachées dans ce groupe.
+                                if (isCollapsed && selectionCountInGroup > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            selectionCountInGroup.toString(),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = PlexMono,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                }
                                 Text(
                                     if (indexedPhotosInGroup.size > 1) "${indexedPhotosInGroup.size} photos"
                                     else "1 photo",
@@ -491,31 +570,35 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                                 )
                             }
                         }
-                        items(indexedPhotosInGroup, key = { it.second.id }) { pair ->
-                            PhotoCard(
-                                photo = pair.second,
-                                version = photoVersions[pair.second.id] ?: 0,
-                                sortOption = sortOption,
-                                isSelected = pair.second.id in selectedPhotoIds,
-                                onClick = {
-                                    if (selectionMode) {
-                                        selectedPhotoIds =
-                                            if (pair.second.id in selectedPhotoIds)
-                                                selectedPhotoIds - pair.second.id
-                                            else
-                                                selectedPhotoIds + pair.second.id
-                                    } else {
-                                        selectedPhotoId = pair.second.id
-                                    }
-                                },
-                                onLongClick = {
-                                    selectedPhotoIds = if (!selectionMode) {
-                                        setOf(pair.second.id)
-                                    } else {
-                                        selectedPhotoIds + pair.second.id
-                                    }
-                                }
-                            )
+
+                        if (!isCollapsed) {
+                            items(indexedPhotosInGroup, key = { it.second.id }) { pair ->
+                                PhotoCard(
+                                    photo = pair.second,
+                                    version = photoVersions[pair.second.id] ?: 0,
+                                    sortOption = sortOption,
+                                    isSelected = pair.second.id in selectedPhotoIds,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selectedPhotoIds =
+                                                if (pair.second.id in selectedPhotoIds)
+                                                    selectedPhotoIds - pair.second.id
+                                                else
+                                                    selectedPhotoIds + pair.second.id
+                                        } else {
+                                            selectedPhotoId = pair.second.id
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedPhotoIds = if (!selectionMode) {
+                                            setOf(pair.second.id)
+                                        } else {
+                                            selectedPhotoIds + pair.second.id
+                                        }
+                                    },
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
                         }
                     }
                 }
@@ -531,15 +614,25 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                     initialIndex = startIndex,
                     existingDecors = decorsExistants,
                     versionFor = { photoVersions[it.id] ?: 0 },
-                    onUpdatePhoto = { updatedPhoto ->
+                    onUpdatePhoto = { original, updatedPhoto ->
                         scope.launch(Dispatchers.IO) {
-                            updatePhotoBanner(
-                                context, updatedPhoto.uri, updatedPhoto.projet,
-                                updatedPhoto.sequence, updatedPhoto.decor, updatedPhoto.date
-                            )
+                            // Le bandeau dépend de séquence/décor/prise (et de la date, non modifiable).
+                            // Les tags ne sont pas dans le bandeau : si seuls les tags ont changé,
+                            // on évite la réécriture du fichier et l'écriture EXIF qui va avec.
+                            val fileNeedsRewrite =
+                                original.sequence != updatedPhoto.sequence ||
+                                        original.decor != updatedPhoto.decor ||
+                                        original.prise != updatedPhoto.prise
+                            if (fileNeedsRewrite) {
+                                updatePhotoBanner(
+                                    context, updatedPhoto.uri, updatedPhoto.projet,
+                                    updatedPhoto.sequence, updatedPhoto.decor, updatedPhoto.date,
+                                    updatedPhoto.prise
+                                )
+                            }
                             photoDao.update(updatedPhoto)
                             withContext(Dispatchers.Main) {
-                                bumpPhotoVersion(updatedPhoto.id)
+                                if (fileNeedsRewrite) bumpPhotoVersion(updatedPhoto.id)
                             }
                         }
                     },
@@ -548,6 +641,7 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
                             val ok = cropPhotoWithPerspective(
                                 context, photo.uri, photo.projet,
                                 photo.sequence, photo.decor, photo.date,
+                                photo.prise,
                                 quad, rotationSteps
                             )
                             withContext(Dispatchers.Main) {
@@ -633,21 +727,25 @@ fun GalleryScreen(projet: String, onClose: () -> Unit) {
         )
     }
 
-    // Dialogue import (inchangé)
     if (showImportDialog && importedSourceUri != null) {
         EditPhotoDialog(
             photo = PhotoEntity(uri = importedSourceUri.toString(), projet = projet, sequence = "", decor = "", date = ""),
             existingDecors = decorsExistants,
             title = "Importer la photo",
-            onConfirm = { sequence, decor ->
+            onConfirm = { sequence, decor, prise, tags ->
                 showImportDialog = false
                 val source = importedSourceUri
                 importedSourceUri = null
                 if (source != null) {
                     scope.launch(Dispatchers.IO) {
                         try {
-                            val [uriString, date] = importAndProcessPhoto(context, source, projet, sequence, decor)
-                            photoDao.insert(PhotoEntity(uri = uriString, projet = projet, sequence = sequence, decor = decor, date = date))
+                            val [uriString, date] = importAndProcessPhoto(context, source, projet, sequence, decor, prise)
+                            photoDao.insert(PhotoEntity(
+                                uri = uriString, projet = projet,
+                                sequence = sequence, decor = decor,
+                                date = date, prise = prise,
+                                tags = tags
+                            ))
                         } catch (e: Exception) {
                             importError = e.message ?: "Impossible d'importer la photo"
                         }
@@ -702,13 +800,14 @@ private fun PhotoCard(
     sortOption: SortOption,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val cardHeight = 190.dp
     val bannerHeight = 28.dp
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(cardHeight)
             .then(
@@ -840,7 +939,12 @@ private fun BatchEditPhotoDialog(
 
     val filteredDecors = remember(decor, existingDecors) {
         if (decor.isBlank()) existingDecors.take(8)
-        else existingDecors.filter { it.contains(decor, ignoreCase = true) }.take(8)
+        else {
+            val stripped = stripAccents(decor)
+            existingDecors.filter {
+                stripAccents(it).contains(stripped, ignoreCase = true)
+            }.take(8)
+        }
     }
 
     AlertDialog(
@@ -905,15 +1009,13 @@ private fun BatchEditPhotoDialog(
     )
 }
 
-// --- Composables inchangés (fullscreen, édition unitaire, zoom) ---
-
 @Composable
 private fun FullScreenImageDialog(
     photos: List<PhotoEntity>,
     initialIndex: Int,
     existingDecors: List<String>,
     versionFor: (PhotoEntity) -> Int,
-    onUpdatePhoto: (PhotoEntity) -> Unit,
+    onUpdatePhoto: (original: PhotoEntity, updated: PhotoEntity) -> Unit,
     onCropPhoto: (PhotoEntity, CropQuad, Int) -> Unit,
     onDeletePhoto: (PhotoEntity) -> Unit,
     onDismiss: () -> Unit
@@ -1007,9 +1109,17 @@ private fun FullScreenImageDialog(
         EditPhotoDialog(
             photo = currentPhoto,
             existingDecors = existingDecors,
-            onConfirm = { newSeq, newDecor ->
+            onConfirm = { newSeq, newDecor, newPrise, newTags ->
                 showEditDialog = false
-                onUpdatePhoto(currentPhoto.copy(sequence = newSeq, decor = newDecor))
+                onUpdatePhoto(
+                    currentPhoto,
+                    currentPhoto.copy(
+                        sequence = newSeq,
+                        decor = newDecor,
+                        prise = newPrise,
+                        tags = newTags
+                    )
+                )
             },
             onDismiss = { showEditDialog = false }
         )
@@ -1044,22 +1154,35 @@ private fun EditPhotoDialog(
     photo: PhotoEntity,
     existingDecors: List<String>,
     title: String = "Éditer les informations",
-    onConfirm: (String, String) -> Unit,
+    onConfirm: (sequence: String, decor: String, prise: Int?, tags: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var sequence by remember { mutableStateOf(photo.sequence) }
     var decor by remember { mutableStateOf(photo.decor) }
+    var priseText by remember { mutableStateOf(photo.prise?.toString() ?: "") }
+    // Préremplissage avec ", " pour la lisibilité (les tags stockés sont au format CSV sans espace).
+    var tagsText by remember {
+        mutableStateOf(formatTagsForDisplay(parseStoredTags(photo.tags)))
+    }
 
     val filteredDecors = remember(decor, existingDecors) {
         if (decor.isBlank()) existingDecors.take(8)
-        else existingDecors.filter { it.contains(decor, ignoreCase = true) }.take(8)
+        else {
+            val stripped = stripAccents(decor)
+            existingDecors.filter {
+                stripAccents(it).contains(stripped, ignoreCase = true)
+            }.take(8)
+        }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontFamily = BarlowCondensed, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = sequence,
                     onValueChange = { sequence = it },
@@ -1075,17 +1198,42 @@ private fun EditPhotoDialog(
                     singleLine = true
                 )
                 if (filteredDecors.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         items(filteredDecors) { item ->
-                            SuggestionChip(onClick = { decor = item }, label = { Text(item, fontFamily = PlexMono) })
+                            SuggestionChip(
+                                onClick = { decor = item },
+                                label = { Text(item, fontFamily = PlexMono) }
+                            )
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = priseText,
+                    onValueChange = { value -> priseText = value.filter { it.isDigit() }.take(6) },
+                    label = { Text("Prise (optionnel)", fontFamily = PlexMono) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    label = { Text("Tags", fontFamily = PlexMono) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(sequence, decor) },
+                onClick = {
+                    // Normalisation : split sur [,\s]+, trim, tronque 30 car., dédup casse-insensible, cap 10.
+                    val cleanTags = serializeTags(parseTags(tagsText))
+                    onConfirm(sequence, decor, priseText.trim().toIntOrNull(), cleanTags)
+                },
                 enabled = sequence.isNotBlank() && decor.isNotBlank()
             ) { Text("Enregistrer", fontFamily = PlexMono) }
         },

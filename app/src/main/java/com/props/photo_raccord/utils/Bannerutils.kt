@@ -18,7 +18,8 @@ fun drawInfoBanner(
     projet: String,
     date: String,
     decor: String,
-    sequence: String
+    sequence: String,
+    prise: Int? = null
 ) {
     val bannerHeight = bannerBottom - bannerTop
     val paddingX = width * 0.02f
@@ -50,5 +51,7 @@ fun drawInfoBanner(
     canvas.drawText(projet, paddingX, textYTitle, paintProjet)
     canvas.drawText(date, paddingX, textYDate, paintDate)
     canvas.drawText("Décor: $decor", width / 2f, textYCenterRight, paintDecor)
-    canvas.drawText("Seq: $sequence", width - paddingX, textYCenterRight, paintSequence)
+    // Prise affichée seulement si renseignée ; "·" (point médian) pour rester compact.
+    val seqLabel = if (prise != null) "Seq: $sequence · P$prise" else "Seq: $sequence"
+    canvas.drawText(seqLabel, width - paddingX, textYCenterRight, paintSequence)
 }

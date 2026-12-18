@@ -88,7 +88,8 @@ fun createBanneredBitmap(
     projet: String,
     date: String,
     decor: String,
-    sequence: String
+    sequence: String,
+    prise: Int?
 ): Bitmap {
     val bannerHeight = (source.height * 0.08f).toInt().coerceAtLeast(1)
     val result = Bitmap.createBitmap(
@@ -106,7 +107,8 @@ fun createBanneredBitmap(
         projet,
         date,
         decor,
-        sequence
+        sequence,
+        prise
     )
     return result
 }
@@ -117,7 +119,8 @@ fun updatePhotoBanner(
     projet: String,
     newSequence: String,
     newDecor: String,
-    date: String
+    date: String,
+    prise: Int?
 ): Boolean {
     try {
         val uri = photoUriString.toUri()
@@ -132,7 +135,7 @@ fun updatePhotoBanner(
         }
 
         val photoOnly = Bitmap.createBitmap(sourceBitmap, 0, 0, sourceBitmap.width, photoHeight)
-        val updatedBitmap = createBanneredBitmap(photoOnly, projet, date, newDecor, newSequence)
+        val updatedBitmap = createBanneredBitmap(photoOnly, projet, date, newDecor, newSequence, prise)
 
         context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
             updatedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
@@ -227,6 +230,7 @@ fun cropPhotoWithPerspective(
     sequence: String,
     decor: String,
     date: String,
+    prise: Int?,
     quad: CropQuad,
     rotationSteps: Int
 ): Boolean {
@@ -252,7 +256,7 @@ fun cropPhotoWithPerspective(
         rotated.recycle()
         if (cropped == null) return false
 
-        val updatedBitmap = createBanneredBitmap(cropped, projet, date, decor, sequence)
+        val updatedBitmap = createBanneredBitmap(cropped, projet, date, decor, sequence, prise)
 
         val success = context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
             updatedBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
@@ -316,7 +320,8 @@ fun importAndProcessPhoto(
     sourceUri: Uri,
     projet: String,
     sequence: String,
-    decor: String
+    decor: String,
+    prise: Int? = null
 ): Pair<String, String> {
     val prefs = context.getSharedPreferences("photo_raccord_prefs", Context.MODE_PRIVATE)
     val customTreeUriString = prefs.getString("storage_tree_uri", null)
@@ -352,7 +357,7 @@ fun importAndProcessPhoto(
     // document-provider stream. This fixes imports from providers for which
     // BitmapFactory cannot reliably decode the selected URI.
     val bitmap = decodeSelectedImage(context, sourceUri)
-    val finalBitmap = createBanneredBitmap(bitmap, projet, date, decor, sequence)
+    val finalBitmap = createBanneredBitmap(bitmap, projet, date, decor, sequence, prise)
     var finalUri: Uri?
 
     try {

@@ -17,5 +17,7 @@ data class PhotoEntity(
     val projet: String,
     val sequence: String,
     val decor: String,
-    val date: String = ""
+    val date: String = "",
+    val prise: Int? = null,
+    val tags: String = ""
 )

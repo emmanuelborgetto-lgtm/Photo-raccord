@@ -16,6 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+@file:Suppress("RECEIVER_NULLABILITY_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
+
 package com.props.photo_raccord.viewmodel
 
 import androidx.lifecycle.ViewModel
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.text.SimpleDateFormat
 import java.util.Locale
+import com.props.photo_raccord.utils.stripAccents
 
 // Options de tri pour la galerie
 enum class SortOption {
@@ -95,11 +98,21 @@ class GalleryViewModel(private val photoDao: PhotoDao) : ViewModel() {
             } catch (_: Exception) { 0L }
         }
 
-        val filtered = if (query.isEmpty()) list else {
-            val lowerQuery = query.lowercase(Locale.getDefault())
-            list.filter {
-                it.decor.lowercase(Locale.getDefault()).contains(lowerQuery) ||
-                        it.sequence.lowercase(Locale.getDefault()).contains(lowerQuery)
+        // Recherche multi-mots (ET logique), insensible à la casse ET aux accents.
+        // Chaque mot (séparé par espace ou virgule) doit matcher au moins un des trois
+        // champs `decor`, `sequence`, `tags`. Tous les mots doivent matcher (AND).
+        val filtered = if (query.isBlank()) list else {
+            val words = stripAccents(query.trim()).lowercase(Locale.ROOT)
+                .split(Regex("[,\\s]+"))
+                .filter { it.isNotEmpty() }
+            if (words.isEmpty()) list
+            else list.filter { photo ->
+                val decorL = stripAccents(photo.decor).lowercase(Locale.ROOT)
+                val seqL = stripAccents(photo.sequence).lowercase(Locale.ROOT)
+                val tagsL = stripAccents(photo.tags).lowercase(Locale.ROOT)
+                words.all { w ->
+                    decorL.contains(w) || seqL.contains(w) || tagsL.contains(w)
+                }
             }
         }
 

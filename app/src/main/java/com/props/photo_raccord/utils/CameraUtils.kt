@@ -113,7 +113,9 @@ fun ensureDefaultNomedia(context: Context, showInGallery: Boolean) {
 fun takeAndProcessPhoto(
     context: Context, imageCapture: ImageCapture,
     photoDao: PhotoDao, projet: String,
-    sequence: String, decor: String, onPhotoSaved: (String) -> Unit
+    sequence: String, decor: String,
+    prise: Int?,
+    onPhotoSaved: (String) -> Unit
 ) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val showInGallery = prefs.getBoolean(PREF_SHOW_IN_GALLERY, false)
@@ -150,7 +152,7 @@ fun takeAndProcessPhoto(
                     // (OutOfMemoryError), on réduit progressivement plutôt que de planter.
                     val bitmap = decodeFullResolutionSafely(tempFile.absolutePath)
 
-                    val finalBitmap = createBanneredBitmap(bitmap, projet, currentDate, decor, sequence)
+                    val finalBitmap = createBanneredBitmap(bitmap, projet, currentDate, decor, sequence, prise)
                     var finalUri: Uri? = null
                     var pending = false
 
@@ -234,8 +236,14 @@ fun takeAndProcessPhoto(
 
                     bitmap.recycle()
                     finalBitmap.recycle()
-                    photoDao.insert(PhotoEntity(uri = finalUri.toString(), projet = projet, sequence = sequence, decor = decor, date = currentDate))
-
+                    photoDao.insert(PhotoEntity(
+                        uri = finalUri.toString(),
+                        projet = projet,
+                        sequence = sequence,
+                        decor = decor,
+                        date = currentDate,
+                        prise = prise
+                    ))
                     // La photo est enregistrée et référencée en base : on confirme tout de suite.
                     // Les finitions ci-dessous sont facultatives et parfois lentes (SAF, réécriture
                     // du fichier pour l'EXIF) : elles ne doivent ni retarder cette confirmation,

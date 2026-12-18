@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,12 +79,16 @@ import com.props.photo_raccord.utils.updatePhotoBanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.props.photo_raccord.utils.stripAccents
 
 @Composable
 fun SessionScreen(
     projet: String, sequence: String, decor: String,
+    prise: Int?,
     onSequenceChange: (String) -> Unit, onDecorChange: (String) -> Unit,
+    onPriseChange: (Int?) -> Unit,
     onStartCamera: () -> Unit, onOpenGallery: () -> Unit, onBackToProjects: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -96,9 +99,28 @@ fun SessionScreen(
     val decorsExistants by photoDao.getDistinctDecorsParProjet(projet).collectAsState(initial = emptyList())
     val decorCounts by photoDao.getDecorCountsParProjet(projet).collectAsState(initial = emptyList())
 
+    // Reset auto de la prise quand la séquence change. On garde une trace de la séquence
+// « précédente » initialisée à la valeur courante : ainsi un simple retour caméra → session
+// (recomposition du composable) ne redéclenche pas le reset, seuls les vrais changements
+// de séquence le font.
+    var previousSequence by remember { mutableStateOf(sequence) }
+    LaunchedEffect(sequence) {
+        if (sequence != previousSequence) {
+            onPriseChange(null)
+            previousSequence = sequence
+        }
+    }
+
+    // Suggestions de décors filtrées par la saisie en cours, insensiblement à la casse
+    // ET aux accents (« ete » propose « Été »).
     val filteredDecors = remember(decor, decorsExistants) {
         if (decor.isBlank()) decorsExistants.take(8)
-        else decorsExistants.filter { it.contains(decor, ignoreCase = true) }.take(8)
+        else {
+            val stripped = stripAccents(decor)
+            decorsExistants.filter {
+                stripAccents(it).contains(stripped, ignoreCase = true)
+            }.take(8)
+        }
     }
 
     // --- État de la gestion des décors ---
@@ -133,7 +155,8 @@ fun SessionScreen(
                         photo.projet,
                         photo.sequence,
                         newDecor,
-                        photo.date
+                        photo.date,
+                        photo.prise
                     )
                     if (success) {
                         updatedPhotos.add(photo.copy(decor = newDecor))
@@ -308,6 +331,26 @@ fun SessionScreen(
                 fontFamily = PlexMono
             )
         }
+
+        // --- Champ Prise (optionnel, numérique) ---
+        OutlinedTextField(
+            value = prise?.toString() ?: "",
+            onValueChange = { value ->
+                val digitsOnly = value.filter { it.isDigit() }.take(6)
+                onPriseChange(digitsOnly.toIntOrNull())
+            },
+            label = { Text("PRISE (optionnel)", fontFamily = PlexMono) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            trailingIcon = {
+                if (prise != null) {
+                    IconButton(onClick = { onPriseChange(null) }) {
+                        Icon(Icons.Default.Close, contentDescription = "Effacer la prise")
+                    }
+                }
+            }
+        )
     }
 
     // --- Dialogue : gestion des décors ---
@@ -484,9 +527,28 @@ private fun RenameDecorDialog(
     val conflict: String? = remember(trimmedNew, existingDecorsInProject, oldDecor) {
         if (trimmedNew.isEmpty()) return@remember null
         val others = existingDecorsInProject.filter { it != oldDecor }
+        // 1. Match exact (comportement inchangé)
         others.firstOrNull { it == trimmedNew }
-            ?: others.firstOrNull {
-                it.trim().equals(trimmedNew, ignoreCase = true)
+            ?: run {
+                // 2. Match insensible à la casse ET aux accents
+                val strippedNew = stripAccents(trimmedNew)
+                val matches = others.filter {
+                    stripAccents(it.trim()).equals(strippedNew, ignoreCase = true)
+                }
+                if (matches.isEmpty()) null
+                else {
+                    // Fusion : « assumons que l'accent est la bonne orthographe ».
+                    // Priorité : 1) un candidat existant accentué, 2) la saisie si accentuée,
+                    // 3) à défaut le premier candidat existant (cohérent avec Q8 : première
+                    // occurrence conservée pour casse/accents équivalents).
+                    val accentedMatch = matches.firstOrNull { it != stripAccents(it) }
+                    val userAccented = trimmedNew != strippedNew
+                    when {
+                        accentedMatch != null -> accentedMatch
+                        userAccented -> trimmedNew
+                        else -> matches.first()
+                    }
+                }
             }
     }
 
@@ -513,8 +575,11 @@ private fun RenameDecorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (conflict != null) {
+                    // « équivalent » plutôt que « nommé » : avec la détection accent-insensible,
+                    // le décor existant peut avoir une orthographe légèrement différente
+                    // (« Vehicule » existant vs « Véhicule » saisi) — on annonce le nom final.
                     Text(
-                        "Un décor nommé \"$conflict\" existe déjà dans ce projet. Les photos seront fusionnées sous ce nom.",
+                        "Un décor équivalent existe déjà dans ce projet. Les photos seront fusionnées sous le nom « $conflict ».",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = PlexMono,
                         color = MaterialTheme.colorScheme.error
