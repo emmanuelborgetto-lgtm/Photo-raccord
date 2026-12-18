@@ -44,6 +44,7 @@ import com.props.photo_raccord.screens.SessionScreen
 import com.props.photo_raccord.screens.SettingsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.saveable.rememberSaveable
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,11 +74,21 @@ fun PhotoRaccordApp() {
 fun AppNavigation(onThemeChanged: (String) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("photo_raccord_prefs", Context.MODE_PRIVATE) }
-    var projet by remember { mutableStateOf(prefs.getString("last_projet", "") ?: "") }
-    var sequence by remember { mutableStateOf("") }
-    var decor by remember { mutableStateOf("") }
-    var prise by remember { mutableStateOf<Int?>(null) }
-    var currentScreen by remember { mutableStateOf(if (projet.isNotBlank()) Screen.SESSION else Screen.PROJECT) }
+
+    // rememberSaveable (et non remember) : l'état survit à la recréation de l'Activity
+    // (changement de thème, langue, taille de police, rotation si non verrouillée, etc.).
+    // Sans ça, currentScreen repartait sur Screen.SESSION (car projet est rechargé depuis
+    // les prefs) avec sequence/decor/prise remis à vide — bug observé à la rotation en
+    // CameraScreen : retour intempestif au SessionScreen et perte de la saisie.
+    var projet by rememberSaveable {
+        mutableStateOf(prefs.getString("last_projet", "") ?: "")
+    }
+    var sequence by rememberSaveable { mutableStateOf("") }
+    var decor by rememberSaveable { mutableStateOf("") }
+    var prise by rememberSaveable { mutableStateOf<Int?>(null) }
+    var currentScreen by rememberSaveable {
+        mutableStateOf(if (projet.isNotBlank()) Screen.SESSION else Screen.PROJECT)
+    }
 
     if (currentScreen != Screen.PROJECT) {
         BackHandler {
