@@ -29,13 +29,6 @@ Vous pouvez trouver le fichier APK à installer ici : https://emmanuelborgetto-l
 * **Concurrence :** Coroutines Kotlin (`Dispatchers.IO` / `Dispatchers.Main`).
 * **Système de fichiers :** Utilisation conjointe de `MediaStore` et `DocumentFile` pour assurer la compatibilité avec le Scoped Storage d'Android 10+.
 
-## Installation et Compilation
-
-1. Cloner ce dépôt.
-2. Ouvrir le projet avec Android Studio.
-3. Synchroniser les dépendances Gradle.
-4. Compiler et exécuter sur un appareil physique ou un émulateur.
-
 ## Licence
 
 Ce projet est distribué sous licence GNU GPLv3. Voir le fichier [LICENSE](LICENSE) pour plus de détails.
