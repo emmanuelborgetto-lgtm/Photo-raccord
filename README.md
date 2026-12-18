@@ -6,7 +6,11 @@ Photoraccord est une application Android conçue pour faciliter la prise et l'or
   <img src="Screenshots/Screenshot_20260830-150955_Photo-raccord.png" width="300" alt="Screenshot01">
   <img src="Screenshots/Screenshot_20260830-150905_Photo-raccord.png" width="300" alt="Screenshot02">
 </p>
-ps://github.com/emmanuelborgetto-lgtm/Photo-raccord/releases/download/v0.2.1/Photo-Raccord-vVous pouvez trouver le fichier APK à installer ici : https://github.com/emmanuelborgetto-lgtm/Photo-raccord/releases/download/0.2.66/Photo-raccord-v0.2.67-debug.apk
+
+## Installation
+
+Vous pouvez trouver le fichier APK à installer ici : https://emmanuelborgetto-lgtm.github.io/Photo-raccord/latest.html
+
 ## Fonctionnalités principales
 
 * **Incrustation automatique :** Ajout d'un bandeau informatif au bas des photos générées, contenant le nom du projet, la date, le décor et la séquence.
@@ -24,13 +28,6 @@ ps://github.com/emmanuelborgetto-lgtm/Photo-raccord/releases/download/v0.2.1/Pho
 * **Base de données :** Room (Entités, DAO, requêtes asynchrones avec Kotlin Flow).
 * **Concurrence :** Coroutines Kotlin (`Dispatchers.IO` / `Dispatchers.Main`).
 * **Système de fichiers :** Utilisation conjointe de `MediaStore` et `DocumentFile` pour assurer la compatibilité avec le Scoped Storage d'Android 10+.
-
-## Installation et Compilation
-
-1. Cloner ce dépôt.
-2. Ouvrir le projet avec Android Studio.
-3. Synchroniser les dépendances Gradle.
-4. Compiler et exécuter sur un appareil physique ou un émulateur.
 
 ## Licence
 
