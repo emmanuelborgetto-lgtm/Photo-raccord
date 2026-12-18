@@ -8,7 +8,7 @@ Photoraccord est une application Android conçue pour faciliter la prise et l'or
 </p>
 ps://github.com/emmanuelborgetto-lgtm/Photo-raccord/releases/download/v0.2.1/Photo-Raccord-vVous pouvez trouver le fichier APK à installer ici : https://github.com/emmanuelborgetto-lgtm/Photo-raccord/releases/download/0.2.66/Photo-raccord-v0.2.67-debug.apk
 
-lien latest : https://emmanuelborgetto-lgtm.github.io/Photo-raccord/docs/
+lien latest : https://emmanuelborgetto-lgtm.github.io/Photo-raccord/latest.html
 
 ## Fonctionnalités principales
 
